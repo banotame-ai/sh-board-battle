@@ -16,7 +16,7 @@
 - `index.html` — 단일 HTML 앱 (three.js r128 로컬 로드, 텍스처·기물 모두 절차적 생성)
 - `three.min.js` — three.js r128 (오프라인 캐시)
 - `manifest.webmanifest` — PWA 매니페스트 (상대 경로 `./`)
-- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-1`)
+- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-2`)
 - `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `lobby-hero.jpg`
 
 ## 업데이트 방법
