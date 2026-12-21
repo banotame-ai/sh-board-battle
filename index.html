@@ -881,993 +881,197 @@ function mergeFig(parts) {
   return geo;
 }
 
-const pieceMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56, metalness: 0.22, envMapIntensity: 0.8 });
-const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-const pieceMeshCache = {};   // key -> {main: BufferGeometry, glow: BufferGeometry|null}
-
-/* 팔레트 ---------------------------------------------------------------- */
-const CW = { steel: 0xcfd9e6, steel2: 0x9aa8bc, skin: 0xf3c9a2, hair: 0xf2cd6b, hairD: 0x7a5326, blue: 0x2f63e0, blueD: 0x1d3c94, gold: 0xe8b44c, white: 0xf5f0e3, wood: 0x8d5c34, woodD: 0x5f3c1f, ivory: 0xe9dfc7, ivoryD: 0xcdbb98, lea: 0x6b4526, grey: 0x9a94a0, eye: 0x2a2320, dark: 0x33303a, horse: 0xe9e2d4, mane: 0xfaf7ef, orb: 0xffd45e, orbGlow: 0xffe27a };
-const CB = { orc: 0x6fa23e, orcD: 0x4f7a2b, iron: 0x4c505c, ironD: 0x2f323c, ironL: 0x6b707e, lea: 0x5a3a22, bone: 0xece0c0, dark: 0x3b3448, darkD: 0x241f30, purple: 0xb46bff, purpleGlow: 0xc78bff, ember: 0xff7a22, lava: 0xffb03a, warg: 0x36333f, wargD: 0x282631, red: 0x9c2e2c, redD: 0x6e1f1e, fur: 0x4c3c2e, white: 0xece8f2, pale: 0xd8cce8, stone: 0x3d3742, stoneD: 0x2a2630, eyeR: 0xff4a22 };
-
-/* 공용 헬퍼 ------------------------------------------------------------- */
-function baseW(f, r) {
-  r = r || 0.32;
-  f.cyl(0x8b8794, r * 0.95, r, 0.07, 0, 0.035, 0, { seg: 16 });
-  f.cyl(0xc9c3b4, r * 0.82, r * 0.9, 0.024, 0, 0.082, 0, { seg: 16 });
-}
-function baseB(f, r) {
-  r = r || 0.32;
-  f.cyl(0x363341, r * 0.95, r, 0.07, 0, 0.035, 0, { seg: 16 });
-  f.cyl(0x5b5570, r * 0.82, r * 0.9, 0.024, 0, 0.082, 0, { seg: 16 });
-}
-function eyes2(f, y, z, dx, r, col, glow) {
-  f.sphere(col, r, -dx, y, z, glow ? { glow: true } : null);
-  f.sphere(col, r, dx, y, z, glow ? { glow: true } : null);
-}
-
 /* ════════════════════════════════════════════════════════════════════════
-   3. 체스 기물 12종 — 백(인간·엘프 연합) / 흑(오크·다크엘프 군단)
+   2.5 2.5D 일러스트 입체 아크릴 스탠드 기물 — 체스 12종 + 장기 14종
+   - assets/pieces/{game}_{side}_{t}.webp : 384×384 투명 WebP (승인 시안 일러스트,
+     화이트 아크릴 다이컷 테두리·광택 베이크)
+   - 기물 1종 = 고급 3D 원형 받침대(진영별 금테 + 청옥/홍옥/자수정 컬러 링 + 보석)
+              + 카메라를 향하는 빌보드 스탠드 평면(2P 180° 회전 시에도 정면 유지)
    ════════════════════════════════════════════════════════════════════════ */
+const PIECE_KEYS = (() => {
+  const out = [];
+  for (const s of ['w', 'b']) for (const t of ['p', 'n', 'b', 'r', 'q', 'k']) out.push('chess_' + s + '_' + t);
+  for (const s of ['c', 'h']) for (const t of ['k', 'r', 'p', 'm', 'e', 'g', 'z']) out.push('janggi_' + s + '_' + t);
+  return out;
+})();
+const pieceKey = (game, t, side) => game + '_' + side + '_' + t;
 
-/* ⚪ 백 병사 — 어린 동아리 병사 (푸른 튜닉, 강철 투구, 나무 몽둥이) */
-function figChessWPawn() {
-  const f = new Fig(), C = CW; baseW(f, 0.32);
-  f.cyl(C.blueD, 0.065, 0.07, 0.17, -0.085, 0.17, 0); f.cyl(C.blueD, 0.065, 0.07, 0.17, 0.085, 0.17, 0);
-  f.box(C.woodD, 0.125, 0.075, 0.17, -0.085, 0.10, 0.03); f.box(C.woodD, 0.125, 0.075, 0.17, 0.085, 0.10, 0.03);
-  f.cyl(C.blue, 0.155, 0.195, 0.30, 0, 0.42, 0);
-  f.box(C.white, 0.20, 0.25, 0.05, 0, 0.40, 0.158);
-  f.box(C.gold, 0.07, 0.07, 0.02, 0, 0.45, 0.19);
-  f.cyl(C.wood, 0.205, 0.205, 0.05, 0, 0.30, 0);
-  f.box(C.gold, 0.06, 0.05, 0.02, 0, 0.30, 0.207);
-  f.cyl(C.blue, 0.05, 0.056, 0.22, -0.215, 0.48, 0.02, { rz: 0.55 });
-  f.sphere(C.skin, 0.058, -0.275, 0.40, 0.05);
-  f.cyl(C.blue, 0.05, 0.056, 0.22, 0.225, 0.52, 0.03, { rz: -0.78 });
-  f.sphere(C.skin, 0.06, 0.30, 0.60, 0.05);
-  f.cyl(C.blueD, 0.15, 0.15, 0.04, -0.265, 0.43, 0.10, { rx: Math.PI / 2 });
-  f.sphere(C.gold, 0.045, -0.265, 0.43, 0.13, { sz: 0.6 });
-  f.cyl(C.wood, 0.034, 0.044, 0.46, 0.385, 0.84, 0.06, { rz: -0.35 });
-  f.cyl(C.woodD, 0.08, 0.06, 0.17, 0.475, 1.035, 0.06, { rz: -0.35 });
-  f.sphere(C.skin, 0.17, 0, 0.76, 0);
-  eyes2(f, 0.775, 0.155, 0.06, 0.024, C.eye);
-  f.box(0xd38b72, 0.075, 0.016, 0.02, 0, 0.70, 0.164);
-  f.dome(C.steel, 0.19, 0, 0.795, 0);
-  f.cyl(C.steel2, 0.205, 0.205, 0.032, 0, 0.795, 0, { seg: 14 });
-  f.box(C.steel2, 0.03, 0.105, 0.028, 0, 0.745, 0.172);
-  f.box(C.steel, 0.03, 0.055, 0.22, 0, 0.975, 0);
-  return f;
+/* ── 스탠드 텍스처 사전 로드 ─────────────────────────────────────────── */
+const pieceTexCache = {}, pieceMatCache = {}, pieceWaiter = {};
+const pieceAssets = { total: PIECE_KEYS.length, loaded: 0, failed: 0 };
+const pieceLoader = new THREE.TextureLoader();
+function ensurePieceTex(key, cb) {
+  if (pieceTexCache[key]) { if (cb) cb(pieceTexCache[key]); return; }
+  if (pieceWaiter[key]) { if (cb) pieceWaiter[key].push(cb); return; }
+  pieceWaiter[key] = cb ? [cb] : [];
+  pieceLoader.load('./assets/pieces/' + key + '.webp', (tex) => {
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+    pieceTexCache[key] = tex;
+    pieceAssets.loaded++;
+    const w = pieceWaiter[key] || []; pieceWaiter[key] = [];
+    for (const fn of w) { try { fn(tex); } catch (e) {} }
+  }, undefined, () => {
+    pieceAssets.failed++;
+    const w = pieceWaiter[key] || []; pieceWaiter[key] = [];
+    for (const fn of w) { try { fn(null); } catch (e) {} }
+  });
+}
+function piecesReady() { return pieceAssets.loaded + pieceAssets.failed >= pieceAssets.total; }
+function preloadPieceAssets() {
+  for (const k of PIECE_KEYS) ensurePieceTex(k, null);
 }
 
-/* ⚪ 백 기사 — 흰 말 탄 강철 기사 + 창 */
-function figChessWKnight() {
-  const f = new Fig(), C = CW; baseW(f, 0.33);
-  // 흰 말 (앞쪽 +z)
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    f.cyl(C.horse, 0.05, 0.042, 0.26, sx * 0.10, 0.21, sz * 0.15 + 0.01);
-    f.box(C.woodD, 0.105, 0.07, 0.12, sx * 0.10, 0.105, sz * 0.15 + 0.01);
-  }
-  f.ball(C.horse, 0.155, 0.155, 0.26, 0, 0.43, 0);
-  f.sphere(C.horse, 0.165, 0, 0.46, 0.16);
-  f.sphere(C.horse, 0.15, 0, 0.42, -0.17);
-  f.box(C.blue, 0.325, 0.05, 0.24, 0, 0.565, 0);
-  f.box(C.gold, 0.33, 0.018, 0.05, 0, 0.585, 0.12);
-  f.cyl(C.horse, 0.095, 0.115, 0.28, 0, 0.63, 0.215, { rx: 0.5 });
-  f.box(C.horse, 0.13, 0.15, 0.22, 0, 0.78, 0.32, { rx: 0.25 });
-  f.box(C.mane, 0.105, 0.10, 0.11, 0, 0.735, 0.455);
-  f.cone(C.horse, 0.032, 0.09, -0.055, 0.865, 0.23); f.cone(C.horse, 0.032, 0.09, 0.055, 0.865, 0.23);
-  f.sphere(C.eye, 0.022, -0.068, 0.79, 0.36); f.sphere(C.eye, 0.022, 0.068, 0.79, 0.36);
-  f.sphere(C.mane, 0.07, 0, 0.72, 0.15); f.sphere(C.mane, 0.06, 0, 0.80, 0.20);
-  f.cone(C.mane, 0.055, 0.26, 0, 0.44, -0.31, { rx: -0.9 });
-  // 기사
-  f.cyl(C.steel, 0.11, 0.135, 0.24, 0, 0.80, -0.02);
-  f.sphere(C.steel, 0.075, -0.15, 0.90, -0.02); f.sphere(C.steel, 0.075, 0.15, 0.90, -0.02);
-  f.box(C.blue, 0.24, 0.34, 0.045, 0, 0.80, -0.155, { rx: 0.22 });
-  f.sphere(C.skin, 0.12, 0, 1.035, -0.01);
-  f.dome(C.steel, 0.138, 0, 1.05, -0.01);
-  f.cyl(C.steel2, 0.145, 0.145, 0.03, 0, 1.045, -0.01, { seg: 12 });
-  f.box(C.steel2, 0.15, 0.045, 0.05, 0, 1.0, 0.10);
-  f.box(C.blue, 0.035, 0.07, 0.17, 0, 1.19, -0.02);
-  // 창든 팔
-  f.cyl(C.steel, 0.04, 0.045, 0.2, 0.20, 0.93, 0.03, { rz: -0.5 });
-  f.sphere(C.skin, 0.048, 0.25, 0.99, 0.05);
-  f.cyl(C.wood, 0.022, 0.022, 1.08, 0.25, 1.12, 0.09, { rz: -0.1, rx: 0.08 });
-  f.cone(C.steel, 0.052, 0.18, 0.20, 1.72, 0.13, { rz: -0.1 });
-  f.box(C.blue, 0.11, 0.13, 0.012, 0.305, 1.42, 0.09, { rz: -0.1 });
-  // 왼팔 + 방패
-  f.cyl(C.steel, 0.04, 0.045, 0.2, -0.185, 0.86, 0.03, { rz: 0.45 });
-  f.sphere(C.skin, 0.048, -0.235, 0.77, 0.05);
-  f.cyl(C.blueD, 0.115, 0.115, 0.035, -0.24, 0.77, 0.12, { rx: Math.PI / 2 });
-  f.sphere(C.gold, 0.035, -0.24, 0.77, 0.145, { sz: 0.6 });
-  return f;
-}
-
-/* ⚪ 백 비숍 — 금발 엘프 대마법사 (푸른 마법사 모자, 황금 구슬 지팡이) */
-function figChessWBishop() {
-  const f = new Fig(), C = CW; baseW(f, 0.32);
-  f.lathe(C.white, [[0.0, 0.0], [0.265, 0.07], [0.24, 0.16], [0.19, 0.36], [0.145, 0.56], [0.13, 0.66], [0.0, 0.66]], 0, 0, 0);
-  f.box(C.blue, 0.13, 0.42, 0.05, 0, 0.36, 0.185, { rx: -0.18 });
-  f.box(C.gold, 0.035, 0.4, 0.02, 0, 0.36, 0.208, { rx: -0.18 });
-  f.cyl(C.blue, 0.15, 0.15, 0.05, 0, 0.645, 0);
-  f.cyl(C.white, 0.115, 0.135, 0.2, 0, 0.74, 0);
-  f.box(C.blue, 0.36, 0.5, 0.045, 0, 0.56, -0.17, { rx: 0.12 });
-  f.cyl(C.blue, 0.045, 0.05, 0.2, -0.17, 0.74, 0.02, { rz: 0.5 });
-  f.sphere(C.skin, 0.052, -0.235, 0.66, 0.06);
-  f.cyl(C.blue, 0.045, 0.05, 0.22, 0.19, 0.78, 0.04, { rz: -0.85 });
-  f.sphere(C.skin, 0.052, 0.275, 0.84, 0.08);
-  // 지팡이 + 황금 구슬
-  f.cyl(C.wood, 0.028, 0.03, 1.42, 0.29, 0.82, 0.10, { rz: -0.04 });
-  f.torus(C.gold, 0.085, 0.02, 0.27, 1.53, 0.10, { ry: Math.PI / 2 });
-  f.sphere(C.orb, 0.088, 0.27, 1.57, 0.10);
-  f.sphere(C.orbGlow, 0.055, 0.27, 1.57, 0.10, { glow: true });
-  // 머리 · 금발 · 뾰족 귀
-  f.sphere(C.skin, 0.15, 0, 0.93, 0);
-  f.ball(C.hair, 0.17, 0.158, 0.14, 0, 0.935, -0.058);
-  f.cyl(C.hair, 0.052, 0.045, 0.38, -0.155, 0.76, 0.02); f.cyl(C.hair, 0.052, 0.045, 0.38, 0.155, 0.76, 0.02);
-  f.cone(C.skin, 0.038, 0.13, -0.175, 0.955, 0, { rz: 1.15 }); f.cone(C.skin, 0.038, 0.13, 0.175, 0.955, 0, { rz: -1.15 });
-  f.sphere(0x2d6be0, 0.026, -0.055, 0.94, 0.135); f.sphere(0x2d6be0, 0.026, 0.055, 0.94, 0.135);
-  // 마법사 모자
-  f.cyl(C.blue, 0.275, 0.285, 0.04, 0, 1.04, 0, { seg: 16 });
-  f.cyl(C.gold, 0.196, 0.205, 0.045, 0, 1.075, -0.01, { seg: 14 });
-  f.cone(C.blue, 0.195, 0.5, 0, 1.31, -0.02, { rz: 0.1 });
-  f.cone(C.blue, 0.065, 0.2, 0.075, 1.585, -0.03, { rz: -0.55 });
-  f.box(C.gold, 0.07, 0.07, 0.02, 0, 1.16, 0.185, { rz: Math.PI / 4 });
-  return f;
-}
-
-/* ⚪ 백 룩 — 상아빛 돌 공성탑 (대포 + 푸른 사자 깃발) */
-function figChessWRook() {
-  const f = new Fig(), C = CW; baseW(f, 0.34);
-  f.cyl(C.ivory, 0.235, 0.285, 0.84, 0, 0.50, 0, { seg: 12 });
-  f.cyl(C.ivoryD, 0.29, 0.29, 0.05, 0, 0.28, 0, { seg: 12 });
-  f.cyl(C.ivoryD, 0.252, 0.252, 0.04, 0, 0.62, 0, { seg: 12 });
-  f.cyl(C.ivoryD, 0.30, 0.26, 0.07, 0, 0.945, 0, { seg: 12 });
-  f.cyl(C.ivory, 0.30, 0.305, 0.06, 0, 0.99, 0, { seg: 12 });
-  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; f.box(C.ivory, 0.105, 0.13, 0.085, Math.cos(a) * 0.255, 1.065, Math.sin(a) * 0.255, { ry: -a + Math.PI / 2 }); }
-  // 문 · 창
-  f.box(C.woodD, 0.13, 0.21, 0.05, 0, 0.21, 0.265); f.sphere(C.woodD, 0.065, 0, 0.315, 0.265, { sz: 0.4 });
-  f.box(C.dark, 0.07, 0.11, 0.035, 0, 0.60, 0.235); f.sphere(C.dark, 0.035, 0, 0.655, 0.235, { sz: 0.4 });
-  // 대포
-  f.cyl(C.iron, 0.062, 0.075, 0.36, 0.02, 1.17, 0.03, { rx: -0.95 });
-  f.torus(C.ironD, 0.066, 0.018, 0.02, 1.275, 0.155, { rx: -0.95 });
-  f.cyl(C.ironD, 0.058, 0.058, 0.16, 0.02, 1.10, -0.02, { rx: Math.PI / 2 });
-  f.sphere(C.woodD, 0.06, -0.07, 1.06, 0.0, { sz: 0.6 }); f.sphere(C.woodD, 0.06, 0.11, 1.06, 0.0, { sz: 0.6 });
-  // 깃발(푸른 사자)
-  f.cyl(C.wood, 0.02, 0.022, 0.62, 0.275, 1.2, -0.06);
-  f.box(C.blue, 0.23, 0.22, 0.018, 0.395, 1.35, -0.06);
-  f.box(C.gold, 0.24, 0.022, 0.024, 0.395, 1.24, -0.06); f.box(C.gold, 0.24, 0.022, 0.024, 0.395, 1.46, -0.06);
-  f.sphere(C.gold, 0.052, 0.395, 1.35, -0.045, { sz: 0.45 });
-  f.cone(C.gold, 0.03, 0.07, 0.375, 1.405, -0.045, { rz: 0.5, sz: 0.4 }); f.cone(C.gold, 0.03, 0.07, 0.415, 1.405, -0.045, { rz: -0.5, sz: 0.4 });
-  return f;
-}
-
-/* ⚪ 백 퀸 — 금발 엘프 여왕 (왕관, 방패 두 개, 엇갈린 검) */
-function figChessWQueen() {
-  const f = new Fig(), C = CW; baseW(f, 0.33);
-  f.lathe(C.white, [[0.0, 0.0], [0.285, 0.07], [0.26, 0.16], [0.21, 0.44], [0.16, 0.7], [0.14, 0.80], [0.0, 0.80]], 0, 0, 0);
-  f.box(C.blue, 0.17, 0.52, 0.055, 0, 0.34, 0.195, { rx: -0.23 });
-  f.box(C.gold, 0.035, 0.5, 0.02, 0, 0.34, 0.222, { rx: -0.23 });
-  f.cyl(C.gold, 0.155, 0.16, 0.045, 0, 0.80, 0);
-  f.cyl(C.white, 0.115, 0.14, 0.21, 0, 0.88, 0);
-  f.box(C.blue, 0.36, 0.55, 0.045, 0, 0.55, -0.18, { rx: 0.12 });
-  // 엇갈린 검 (등 뒤)
-  f.box(C.steel2, 0.038, 0.78, 0.022, -0.02, 1.02, -0.225, { rz: 0.5 });
-  f.box(C.steel2, 0.038, 0.78, 0.022, 0.02, 1.02, -0.225, { rz: -0.5 });
-  f.box(C.gold, 0.11, 0.045, 0.035, -0.19, 0.70, -0.225, { rz: 0.5 });
-  f.box(C.gold, 0.11, 0.045, 0.035, 0.19, 0.70, -0.225, { rz: -0.5 });
-  // 방패 두 개
-  f.cyl(C.blueD, 0.135, 0.135, 0.04, -0.18, 0.82, -0.205, { rx: Math.PI / 2, rz: 0.25 });
-  f.cyl(C.blueD, 0.135, 0.135, 0.04, 0.18, 0.82, -0.205, { rx: Math.PI / 2, rz: -0.25 });
-  f.sphere(C.gold, 0.04, -0.18, 0.82, -0.235, { sz: 0.55 }); f.sphere(C.gold, 0.04, 0.18, 0.82, -0.235, { sz: 0.55 });
-  // 팔
-  f.cyl(C.white, 0.045, 0.052, 0.22, -0.18, 0.86, 0.03, { rz: 0.6 }); f.cyl(C.white, 0.045, 0.052, 0.22, 0.18, 0.86, 0.03, { rz: -0.6 });
-  f.sphere(C.skin, 0.05, 0, 0.74, 0.17);
-  // 머리 · 금발 · 뾰족 귀
-  f.sphere(C.skin, 0.145, 0, 1.04, 0);
-  f.ball(C.hair, 0.168, 0.155, 0.14, 0, 1.045, -0.062);
-  f.cyl(C.hair, 0.05, 0.042, 0.42, -0.155, 0.83, 0.0); f.cyl(C.hair, 0.05, 0.042, 0.42, 0.155, 0.83, 0.0);
-  f.cone(C.skin, 0.036, 0.12, -0.17, 1.07, 0, { rz: 1.15 }); f.cone(C.skin, 0.036, 0.12, 0.17, 1.07, 0, { rz: -1.15 });
-  f.sphere(0x2d6be0, 0.026, -0.055, 1.05, 0.13); f.sphere(0x2d6be0, 0.026, 0.055, 1.05, 0.13);
-  // 왕관
-  f.torus(C.gold, 0.125, 0.032, 0, 1.17, 0, { rx: Math.PI / 2 });
-  for (let i = 0; i < 5; i++) { const a = (i / 5 - 0.5) * Math.PI * 1.55; f.cone(C.gold, 0.032, 0.1, Math.sin(a) * 0.12, 1.235, Math.cos(a) * 0.12); }
-  f.sphere(C.blue, 0.032, 0, 1.185, 0.135);
-  f.sphere(C.gold, 0.03, 0, 1.30, 0);
-  return f;
-}
-
-/* ⚪ 백 킹 — 왕좌에 앉은 인간 왕 (왕관, 홀) */
-function figChessWKing() {
-  const f = new Fig(), C = CW; baseW(f, 0.35);
-  // 왕좌
-  f.box(C.woodD, 0.48, 0.09, 0.42, 0, 0.12, -0.03);
-  f.box(C.wood, 0.44, 0.12, 0.36, 0, 0.63, -0.05);
-  f.box(C.wood, 0.44, 0.82, 0.1, 0, 1.02, -0.22);
-  f.box(C.blue, 0.31, 0.55, 0.035, 0, 1.04, -0.16);
-  f.box(C.gold, 0.46, 0.035, 0.12, 0, 1.44, -0.22);
-  f.sphere(C.gold, 0.055, -0.19, 1.50, -0.22); f.sphere(C.gold, 0.055, 0.19, 1.50, -0.22); f.sphere(C.gold, 0.065, 0, 1.52, -0.22);
-  for (const sx of [-1, 1]) {
-    f.box(C.woodD, 0.07, 0.42, 0.07, sx * 0.195, 0.33, 0.10); f.box(C.woodD, 0.07, 0.42, 0.07, sx * 0.195, 0.33, -0.17);
-    f.box(C.wood, 0.075, 0.34, 0.30, sx * 0.225, 0.80, -0.03);
-    f.sphere(C.gold, 0.045, sx * 0.225, 0.98, 0.11);
-  }
-  // 왕 (앉은 자세)
-  f.box(C.sky || 0x3d6fd0, 0.135, 0.15, 0.28, -0.10, 0.57, 0.10); f.box(0x3d6fd0, 0.135, 0.15, 0.28, 0.10, 0.57, 0.10);
-  f.box(C.woodD, 0.125, 0.10, 0.16, -0.10, 0.48, 0.24); f.box(C.woodD, 0.125, 0.10, 0.16, 0.10, 0.48, 0.24);
-  f.cyl(C.white, 0.17, 0.185, 0.34, 0, 0.86, 0.0);
-  f.box(C.blue, 0.23, 0.09, 0.04, 0, 0.92, 0.165); f.box(C.gold, 0.09, 0.05, 0.05, 0, 0.85, 0.175);
-  f.box(C.blue, 0.42, 0.34, 0.045, 0, 0.86, -0.14, { rx: 0.1 });
-  f.torus(C.white, 0.18, 0.055, 0, 1.03, 0.0, { rx: Math.PI / 2 });
-  f.cyl(C.white, 0.055, 0.06, 0.27, -0.23, 0.86, 0.07, { rz: 0.95 });
-  f.cyl(C.white, 0.055, 0.06, 0.27, 0.23, 0.86, 0.07, { rz: -0.95 });
-  f.sphere(C.skin, 0.055, -0.29, 0.75, 0.15); f.sphere(C.skin, 0.055, 0.29, 0.75, 0.15);
-  // 홀
-  f.cyl(C.gold, 0.024, 0.028, 0.52, 0.31, 0.80, 0.17);
-  f.sphere(C.gold, 0.062, 0.31, 1.08, 0.17); f.sphere(C.blue, 0.032, 0.31, 1.08, 0.215);
-  // 머리 · 수염 · 왕관
-  f.sphere(C.skin, 0.155, 0, 1.20, 0.02);
-  f.ball(C.hairD, 0.115, 0.095, 0.085, 0, 1.105, 0.095);
-  eyes2(f, 1.215, 0.158, 0.057, 0.024, C.eye);
-  f.ball(C.hair, 0.155, 0.085, 0.12, 0, 1.315, -0.045);
-  f.cyl(C.gold, 0.155, 0.16, 0.09, 0, 1.345, 0.01, { seg: 14 });
-  for (let i = 0; i < 5; i++) { const a = (i / 5 - 0.5) * Math.PI * 1.6; f.cone(C.gold, 0.032, 0.09, Math.sin(a) * 0.145, 1.43, Math.cos(a) * 0.145 + 0.01); }
-  f.box(C.gold, 0.035, 0.15, 0.035, 0, 1.55, 0.01); f.box(C.gold, 0.11, 0.035, 0.035, 0, 1.575, 0.01);
-  f.sphere(0xc9302c, 0.026, 0, 1.35, 0.165); f.sphere(0x2d6be0, 0.024, -0.09, 1.35, 0.14); f.sphere(0x2d6be0, 0.024, 0.09, 1.35, 0.14);
-  return f;
-}
-
-/* ⚫ 흑 병사 — 뿔 달린 오크 (가시 몽둥이) */
-function figChessBPawn() {
-  const f = new Fig(), B = CB; baseB(f, 0.32);
-  f.cyl(B.orcD, 0.065, 0.072, 0.16, -0.09, 0.16, 0); f.cyl(B.orcD, 0.065, 0.072, 0.16, 0.09, 0.16, 0);
-  f.box(B.lea, 0.13, 0.08, 0.17, -0.09, 0.10, 0.03); f.box(B.lea, 0.13, 0.08, 0.17, 0.09, 0.10, 0.03);
-  f.cyl(B.orc, 0.165, 0.20, 0.29, 0, 0.41, 0);
-  f.box(B.lea, 0.27, 0.23, 0.06, 0, 0.42, 0.15);
-  f.box(B.ironD, 0.09, 0.07, 0.03, 0, 0.42, 0.185);
-  f.cyl(B.lea, 0.21, 0.21, 0.055, 0, 0.30, 0);
-  f.box(B.iron, 0.075, 0.06, 0.025, 0, 0.30, 0.212);
-  f.sphere(B.iron, 0.085, -0.22, 0.55, 0, { sz: 0.9 }); f.sphere(B.iron, 0.085, 0.22, 0.55, 0, { sz: 0.9 });
-  f.sphere(B.iron, 0.028, -0.27, 0.62, 0, {}); f.sphere(B.iron, 0.028, 0.27, 0.62, 0);
-  f.cyl(B.orc, 0.055, 0.062, 0.23, -0.23, 0.47, 0.02, { rz: 0.55 });
-  f.sphere(B.orc, 0.06, -0.29, 0.39, 0.05);
-  f.cyl(B.orc, 0.055, 0.062, 0.23, 0.24, 0.52, 0.03, { rz: -0.75 });
-  f.sphere(B.orc, 0.062, 0.315, 0.60, 0.05);
-  // 가시 몽둥이
-  f.cyl(B.lea, 0.036, 0.045, 0.44, 0.40, 0.84, 0.06, { rz: -0.32 });
-  f.cyl(B.lea, 0.085, 0.065, 0.19, 0.49, 1.02, 0.06, { rz: -0.32 });
-  for (const a of [0, 1.57, 3.14, 4.71]) f.cone(B.iron, 0.026, 0.085, 0.49 + Math.cos(a) * 0.085, 1.05 + Math.sin(a) * 0.03, 0.06 + Math.sin(a) * 0.085, { rz: -a + Math.PI / 2, rx: 0 });
-  f.cone(B.iron, 0.028, 0.09, 0.45, 1.15, 0.06, { rz: 0.3 });
-  // 머리
-  f.sphere(B.orc, 0.17, 0, 0.76, 0);
-  f.box(B.orcD, 0.19, 0.07, 0.11, 0, 0.675, 0.10);
-  f.cone(B.bone, 0.026, 0.085, -0.075, 0.70, 0.165); f.cone(B.bone, 0.026, 0.085, 0.075, 0.70, 0.165);
-  f.sphere(B.eyeR, 0.026, -0.06, 0.79, 0.155, { glow: true }); f.sphere(B.eyeR, 0.026, 0.06, 0.79, 0.155, { glow: true });
-  f.cone(B.orcD, 0.045, 0.13, -0.175, 0.77, 0, { rz: 1.3 }); f.cone(B.orcD, 0.045, 0.13, 0.175, 0.77, 0, { rz: -1.3 });
-  // 투구 + 뿔
-  f.dome(B.iron, 0.185, 0, 0.795, 0);
-  f.cyl(B.ironD, 0.195, 0.195, 0.032, 0, 0.795, 0, { seg: 14 });
-  f.box(B.ironD, 0.035, 0.11, 0.03, 0, 0.74, 0.172);
-  f.cone(B.bone, 0.05, 0.24, -0.155, 0.955, 0, { rz: 0.65 }); f.cone(B.bone, 0.05, 0.24, 0.155, 0.955, 0, { rz: -0.65 });
-  return f;
-}
-
-/* ⚫ 흑 기사 — 사나운 검은 와그 탄 오크 기병 */
-function figChessBKnight() {
-  const f = new Fig(), B = CB; baseB(f, 0.33);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    f.cyl(B.warg, 0.052, 0.045, 0.26, sx * 0.11, 0.21, sz * 0.15 + 0.01);
-    f.box(B.bone, 0.11, 0.06, 0.13, sx * 0.11, 0.105, sz * 0.15 + 0.04);
-  }
-  f.ball(B.warg, 0.17, 0.165, 0.27, 0, 0.44, 0);
-  f.sphere(B.wargD, 0.18, 0, 0.47, 0.16);
-  f.sphere(B.warg, 0.155, 0, 0.43, -0.17);
-  f.cone(B.wargD, 0.06, 0.27, 0, 0.45, -0.32, { rx: -0.95 });
-  f.box(B.redD, 0.335, 0.05, 0.24, 0, 0.575, 0);
-  f.ball(B.warg, 0.155, 0.145, 0.15, 0, 0.66, 0.30);
-  f.box(B.wargD, 0.14, 0.105, 0.17, 0, 0.615, 0.44);
-  f.cone(B.wargD, 0.048, 0.12, -0.085, 0.79, 0.25, { rx: -0.25 }); f.cone(B.wargD, 0.048, 0.12, 0.085, 0.79, 0.25, { rx: -0.25 });
-  f.sphere(B.eyeR, 0.027, -0.085, 0.69, 0.39, { glow: true }); f.sphere(B.eyeR, 0.027, 0.085, 0.69, 0.39, { glow: true });
-  f.cone(B.bone, 0.022, 0.075, -0.055, 0.585, 0.50, { rx: Math.PI });
-  f.cone(B.bone, 0.022, 0.075, 0.055, 0.585, 0.50, { rx: Math.PI });
-  f.cone(B.bone, 0.018, 0.06, -0.04, 0.545, 0.46);
-  f.cone(B.bone, 0.018, 0.06, 0.04, 0.545, 0.46);
-  f.ball(B.wargD, 0.06, 0.06, 0.075, 0, 0.675, 0.42);
-  // 오크 기수
-  f.cyl(B.lea, 0.115, 0.135, 0.25, 0, 0.80, -0.02);
-  f.sphere(B.iron, 0.085, -0.16, 0.91, -0.02); f.sphere(B.iron, 0.085, 0.16, 0.91, -0.02);
-  f.box(B.red, 0.26, 0.35, 0.045, 0, 0.80, -0.165, { rx: 0.2 });
-  f.sphere(B.orc, 0.13, 0, 1.02, 0.01);
-  f.box(B.orcD, 0.15, 0.055, 0.09, 0, 0.965, 0.085);
-  f.cone(B.bone, 0.022, 0.065, -0.055, 0.985, 0.135); f.cone(B.bone, 0.022, 0.065, 0.055, 0.985, 0.135);
-  f.sphere(B.eyeR, 0.022, -0.05, 1.045, 0.12, { glow: true }); f.sphere(B.eyeR, 0.022, 0.05, 1.045, 0.12, { glow: true });
-  f.dome(B.iron, 0.142, 0, 1.055, 0);
-  f.cyl(B.ironD, 0.15, 0.15, 0.03, 0, 1.05, 0, { seg: 12 });
-  f.box(B.ironD, 0.03, 0.085, 0.028, 0, 1.005, 0.132);
-  f.cone(B.bone, 0.04, 0.2, -0.115, 1.175, 0, { rz: 0.7 }); f.cone(B.bone, 0.04, 0.2, 0.115, 1.175, 0, { rz: -0.7 });
-  // 무기 든 팔
-  f.cyl(B.orc, 0.042, 0.048, 0.21, 0.195, 0.96, 0.03, { rz: -0.55 });
-  f.sphere(B.orc, 0.05, 0.25, 1.03, 0.05);
-  f.cyl(B.lea, 0.026, 0.03, 0.4, 0.30, 1.18, 0.08, { rz: -0.35 });
-  f.sphere(B.iron, 0.085, 0.375, 1.38, 0.08);
-  f.cone(B.iron, 0.026, 0.1, 0.375, 1.48, 0.08); f.cone(B.iron, 0.026, 0.09, 0.47, 1.38, 0.08, { rz: -Math.PI / 2 }); f.cone(B.iron, 0.026, 0.09, 0.28, 1.38, 0.08, { rz: Math.PI / 2 });
-  f.cone(B.iron, 0.026, 0.09, 0.375, 1.38, 0.17, { rx: Math.PI / 2 }); f.cone(B.iron, 0.026, 0.09, 0.375, 1.38, -0.01, { rx: -Math.PI / 2 });
-  f.cyl(B.orc, 0.042, 0.048, 0.21, -0.195, 0.86, 0.03, { rz: 0.5 });
-  f.sphere(B.orc, 0.05, -0.245, 0.78, 0.06);
-  return f;
-}
-
-/* ⚫ 흑 비숍 — 뿔 사슴 후드 오크 주술사 (보라 구슬 지팡이) */
-function figChessBBishop() {
-  const f = new Fig(), B = CB; baseB(f, 0.32);
-  f.lathe(B.dark, [[0.0, 0.0], [0.27, 0.07], [0.245, 0.17], [0.19, 0.42], [0.135, 0.68], [0.12, 0.78], [0.0, 0.78]], 0, 0, 0);
-  f.box(B.lea, 0.14, 0.4, 0.045, 0, 0.4, 0.185, { rx: -0.22 });
-  f.box(B.bone, 0.05, 0.06, 0.02, 0, 0.5, 0.212);
-  f.torus(B.fur, 0.165, 0.06, 0, 0.80, 0, { rx: Math.PI / 2 });
-  f.sphere(B.darkD, 0.195, 0, 0.94, -0.02);
-  f.cone(B.darkD, 0.11, 0.3, 0, 1.18, -0.07, { rx: -0.3 });
-  f.sphere(B.orc, 0.135, 0, 0.93, 0.07);
-  f.box(B.orcD, 0.15, 0.06, 0.09, 0, 0.855, 0.145);
-  f.cone(B.bone, 0.022, 0.07, -0.05, 0.875, 0.185); f.cone(B.bone, 0.022, 0.07, 0.05, 0.875, 0.185);
-  f.sphere(B.orcD, 0.035, 0, 0.945, 0.20);
-  f.sphere(B.purpleGlow, 0.026, -0.055, 0.975, 0.175, { glow: true }); f.sphere(B.purpleGlow, 0.026, 0.055, 0.975, 0.175, { glow: true });
-  // 사슴 뿔
-  f.cyl(B.bone, 0.03, 0.045, 0.24, -0.15, 1.13, -0.01, { rz: 0.55 });
-  f.cone(B.bone, 0.032, 0.2, -0.24, 1.3, -0.02, { rz: 0.25 });
-  f.cone(B.bone, 0.026, 0.15, -0.22, 1.17, 0.04, { rz: -0.5 });
-  f.cyl(B.bone, 0.03, 0.045, 0.24, 0.15, 1.13, -0.01, { rz: -0.55 });
-  f.cone(B.bone, 0.032, 0.2, 0.24, 1.3, -0.02, { rz: -0.25 });
-  f.cone(B.bone, 0.026, 0.15, 0.22, 1.17, 0.04, { rz: 0.5 });
-  // 팔 + 지팡이
-  f.cyl(B.dark, 0.05, 0.06, 0.22, -0.19, 0.74, 0.03, { rz: 0.5 }); f.sphere(B.orc, 0.05, -0.25, 0.66, 0.06);
-  f.cyl(B.dark, 0.05, 0.06, 0.22, 0.20, 0.80, 0.04, { rz: -0.85 }); f.sphere(B.orc, 0.052, 0.28, 0.87, 0.07);
-  f.cyl(B.woodD, 0.028, 0.032, 1.42, 0.30, 0.82, 0.09, { rz: -0.04 });
-  f.torus(B.ironD, 0.085, 0.02, 0.28, 1.55, 0.09, { ry: Math.PI / 2 });
-  f.sphere(B.purple, 0.088, 0.28, 1.59, 0.09);
-  f.sphere(B.purpleGlow, 0.058, 0.28, 1.59, 0.09, { glow: true });
-  return f;
-}
-
-/* ⚫ 흑 룩 — 용암 균열 화산탑 (가시, 대포) */
-function figChessBRook() {
-  const f = new Fig(), B = CB; baseB(f, 0.34);
-  f.cyl(B.stone, 0.24, 0.29, 0.84, 0, 0.50, 0, { seg: 12 });
-  f.cyl(B.stoneD, 0.295, 0.295, 0.05, 0, 0.28, 0, { seg: 12 });
-  f.cyl(B.stoneD, 0.255, 0.255, 0.04, 0, 0.62, 0, { seg: 12 });
-  // 용암 균열(발광)
-  f.box(B.ember, 0.05, 0.5, 0.03, -0.11, 0.5, 0.235, { glow: true, rx: -0.06 });
-  f.box(B.lava, 0.035, 0.34, 0.03, 0.14, 0.44, 0.22, { glow: true, rx: -0.07, rz: 0.15 });
-  f.cyl(B.lava, 0.262, 0.262, 0.025, 0, 0.72, 0, { seg: 12, glow: true });
-  f.box(B.lava, 0.13, 0.19, 0.05, 0, 0.21, 0.255, { glow: true });
-  f.sphere(B.ember, 0.07, 0, 0.315, 0.255, { sz: 0.4, glow: true });
-  f.box(B.lava, 0.075, 0.09, 0.04, 0.05, 0.52, 0.232, { glow: true });
-  // 꼭대기 + 가시 성곽
-  f.cyl(B.stoneD, 0.30, 0.26, 0.07, 0, 0.945, 0, { seg: 12 });
-  f.cyl(B.stone, 0.30, 0.305, 0.06, 0, 0.99, 0, { seg: 12 });
-  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; f.box(B.stone, 0.105, 0.12, 0.085, Math.cos(a) * 0.255, 1.06, Math.sin(a) * 0.255, { ry: -a + Math.PI / 2 }); }
-  for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.4; f.cone(B.bone, 0.05, 0.2, Math.cos(a) * 0.25, 0.90, Math.sin(a) * 0.25, { rz: -Math.cos(a) * 0.5, rx: Math.sin(a) * 0.5 }); }
-  f.cone(B.bone, 0.055, 0.2, -0.215, 0.36, 0.14, { rz: 0.9, rx: 0.3 }); f.cone(B.bone, 0.055, 0.2, 0.215, 0.36, 0.14, { rz: -0.9, rx: 0.3 });
-  // 대포
-  f.cyl(B.ironL, 0.065, 0.08, 0.36, 0.02, 1.17, 0.03, { rx: -0.95 });
-  f.torus(B.ironD, 0.07, 0.018, 0.02, 1.275, 0.155, { rx: -0.95 });
-  f.cyl(B.ironD, 0.06, 0.06, 0.16, 0.02, 1.10, -0.02, { rx: Math.PI / 2 });
-  f.sphere(B.ironD, 0.062, -0.07, 1.06, 0.0, { sz: 0.6 }); f.sphere(B.ironD, 0.062, 0.11, 1.06, 0.0, { sz: 0.6 });
-  return f;
-}
-
-/* ⚫ 흑 퀸 — 백발 다크엘프 여왕 (가시 왕관, 방패, 검) */
-function figChessBQueen() {
-  const f = new Fig(), B = CB; baseB(f, 0.33);
-  f.lathe(B.darkD, [[0.0, 0.0], [0.285, 0.07], [0.26, 0.16], [0.21, 0.44], [0.16, 0.7], [0.14, 0.80], [0.0, 0.80]], 0, 0, 0);
-  f.box(0x5a2c66, 0.16, 0.5, 0.055, 0, 0.35, 0.198, { rx: -0.23 });
-  f.box(B.ironL, 0.03, 0.47, 0.02, 0, 0.35, 0.225, { rx: -0.23 });
-  f.cyl(B.ironL, 0.152, 0.158, 0.045, 0, 0.80, 0);
-  f.cyl(B.dark, 0.115, 0.14, 0.21, 0, 0.88, 0);
-  f.box(B.redD, 0.36, 0.55, 0.045, 0, 0.55, -0.18, { rx: 0.12 });
-  // 검 · 방패
-  f.box(0x9aa0b4, 0.036, 0.78, 0.022, -0.02, 1.02, -0.225, { rz: 0.5 });
-  f.box(0x9aa0b4, 0.036, 0.78, 0.022, 0.02, 1.02, -0.225, { rz: -0.5 });
-  f.box(B.ironL, 0.11, 0.045, 0.035, -0.19, 0.70, -0.225, { rz: 0.5 });
-  f.box(B.ironL, 0.11, 0.045, 0.035, 0.19, 0.70, -0.225, { rz: -0.5 });
-  f.cyl(0x34303e, 0.135, 0.135, 0.04, -0.18, 0.82, -0.205, { rx: Math.PI / 2, rz: 0.25 });
-  f.cyl(0x34303e, 0.135, 0.135, 0.04, 0.18, 0.82, -0.205, { rx: Math.PI / 2, rz: -0.25 });
-  f.sphere(B.red, 0.042, -0.18, 0.82, -0.235, { sz: 0.55 }); f.sphere(B.red, 0.042, 0.18, 0.82, -0.235, { sz: 0.55 });
-  f.cyl(B.dark, 0.045, 0.052, 0.22, -0.18, 0.86, 0.03, { rz: 0.6 }); f.cyl(B.dark, 0.045, 0.052, 0.22, 0.18, 0.86, 0.03, { rz: -0.6 });
-  f.sphere(B.pale, 0.05, 0, 0.74, 0.17);
-  // 머리 · 백발
-  f.sphere(B.pale, 0.145, 0, 1.04, 0);
-  f.ball(B.white, 0.17, 0.155, 0.14, 0, 1.045, -0.062);
-  f.cyl(B.white, 0.052, 0.044, 0.5, -0.155, 0.79, 0.0); f.cyl(B.white, 0.052, 0.044, 0.5, 0.155, 0.79, 0.0);
-  f.cone(B.pale, 0.036, 0.14, -0.17, 1.07, 0, { rz: 1.2 }); f.cone(B.pale, 0.036, 0.14, 0.17, 1.07, 0, { rz: -1.2 });
-  f.sphere(0x4a2d7a, 0.027, -0.055, 1.05, 0.13); f.sphere(0x4a2d7a, 0.027, 0.055, 1.05, 0.13);
-  // 가시 왕관
-  f.torus(B.ironD, 0.125, 0.028, 0, 1.17, 0, { rx: Math.PI / 2 });
-  for (let i = 0; i < 7; i++) { const a = (i / 7 - 0.5) * Math.PI * 1.85; f.cone(B.ironD, 0.03, 0.13, Math.sin(a) * 0.12, 1.25, Math.cos(a) * 0.12); }
-  f.sphere(B.ember, 0.032, 0, 1.19, 0.135, { glow: true });
-  return f;
-}
-
-/* ⚫ 흑 킹 — 가시 철왕좌의 오크 대군주 (철퇴) */
-function figChessBKing() {
-  const f = new Fig(), B = CB; baseB(f, 0.35);
-  f.box(B.ironD, 0.48, 0.09, 0.42, 0, 0.12, -0.03);
-  f.box(B.iron, 0.44, 0.12, 0.36, 0, 0.63, -0.05);
-  f.box(B.iron, 0.44, 0.9, 0.1, 0, 1.06, -0.22);
-  f.box(B.redD, 0.31, 0.6, 0.035, 0, 1.08, -0.16);
-  for (let i = 0; i < 5; i++) { const x = -0.2 + i * 0.1; f.cone(B.ironD, 0.04, 0.2, x, 1.6, -0.22); }
-  for (const sx of [-1, 1]) {
-    f.box(B.ironD, 0.07, 0.42, 0.07, sx * 0.195, 0.33, 0.10); f.box(B.ironD, 0.07, 0.42, 0.07, sx * 0.195, 0.33, -0.17);
-    f.box(B.iron, 0.075, 0.34, 0.30, sx * 0.225, 0.80, -0.03);
-    f.cone(B.ironD, 0.04, 0.14, sx * 0.27, 1.04, 0.08);
-  }
-  // 오크 대군주
-  f.box(B.ironD, 0.14, 0.15, 0.28, -0.10, 0.57, 0.10); f.box(B.ironD, 0.14, 0.15, 0.28, 0.10, 0.57, 0.10);
-  f.box(B.lea, 0.13, 0.10, 0.16, -0.10, 0.48, 0.24); f.box(B.lea, 0.13, 0.10, 0.16, 0.10, 0.48, 0.24);
-  f.cyl(B.orc, 0.175, 0.19, 0.34, 0, 0.86, 0.0);
-  f.torus(B.fur, 0.185, 0.06, 0, 1.02, 0.0, { rx: Math.PI / 2 });
-  f.box(B.redD, 0.42, 0.36, 0.045, 0, 0.86, -0.14, { rx: 0.1 });
-  f.sphere(B.iron, 0.09, -0.225, 0.93, 0.0); f.sphere(B.iron, 0.09, 0.225, 0.93, 0.0);
-  f.cyl(B.orc, 0.06, 0.065, 0.27, -0.23, 0.86, 0.07, { rz: 0.95 }); f.cyl(B.orc, 0.06, 0.065, 0.27, 0.23, 0.86, 0.07, { rz: -0.95 });
-  f.sphere(B.orc, 0.06, -0.29, 0.75, 0.15); f.sphere(B.orc, 0.06, 0.29, 0.75, 0.15);
-  // 철퇴
-  f.cyl(B.lea, 0.026, 0.03, 0.46, 0.31, 0.86, 0.17);
-  f.sphere(B.iron, 0.10, 0.31, 1.16, 0.17);
-  f.cone(B.iron, 0.03, 0.11, 0.31, 1.30, 0.17); f.cone(B.iron, 0.028, 0.1, 0.43, 1.16, 0.17, { rz: -Math.PI / 2 });
-  f.cone(B.iron, 0.028, 0.1, 0.19, 1.16, 0.17, { rz: Math.PI / 2 }); f.cone(B.iron, 0.028, 0.1, 0.31, 1.16, 0.29, { rx: Math.PI / 2 });
-  f.cone(B.iron, 0.028, 0.1, 0.31, 1.16, 0.05, { rx: -Math.PI / 2 });
-  // 머리
-  f.sphere(B.orc, 0.16, 0, 1.21, 0.02);
-  f.box(B.orcD, 0.2, 0.07, 0.11, 0, 1.125, 0.10);
-  f.cone(B.bone, 0.026, 0.085, -0.075, 1.155, 0.165); f.cone(B.bone, 0.026, 0.085, 0.075, 1.155, 0.165);
-  f.sphere(B.eyeR, 0.026, -0.06, 1.245, 0.155, { glow: true }); f.sphere(B.eyeR, 0.026, 0.06, 1.245, 0.155, { glow: true });
-  f.cone(B.orcD, 0.045, 0.12, -0.17, 1.23, 0, { rz: 1.3 }); f.cone(B.orcD, 0.045, 0.12, 0.17, 1.23, 0, { rz: -1.3 });
-  // 철 왕관
-  f.cyl(B.ironD, 0.155, 0.16, 0.085, 0, 1.35, 0.02, { seg: 14 });
-  for (let i = 0; i < 5; i++) { const a = (i / 5 - 0.5) * Math.PI * 1.6; f.cone(B.ironD, 0.034, 0.13, Math.sin(a) * 0.145, 1.45, Math.cos(a) * 0.145 + 0.02); }
-  f.sphere(B.ember, 0.032, 0, 1.36, 0.175, { glow: true });
-  return f;
-}
-
-/* ════════════════════════════════════════════════════════════════════════
-   4. 장기 기물 14종 — 초(파랑·은빛) / 한(빨강·금빛)
-   ════════════════════════════════════════════════════════════════════════ */
-const JC = { armor: 0x46557a, armorD: 0x2b3552, steel: 0xc4cfe0, steelD: 0x8d99ad, blue: 0x3563c9, blueD: 0x1f3a86, lea: 0x4c3826, leaD: 0x33251a, wood: 0x7c5230, woodD: 0x54351c, black: 0x2c2b33, blackD: 0x1e1d24, skin: 0xe6b88e, skinD: 0xc9986e, bone: 0xefe6cc, gold: 0xd9a53a, yellow: 0xe7a63a, stone: 0x8f929c, eye: 0x241c16 };
-const JH = { armor: 0xb33a2a, armorD: 0x7c241a, red: 0xb63228, redD: 0x7a1e18, gold: 0xdba83e, goldD: 0xa6761f, lea: 0x5a3a22, wood: 0x855428, woodD: 0x5a3718, bronze: 0xb98a45, bronzeD: 0x7e5a26, skin: 0xeabf95, skinD: 0xcb976c, white: 0xeee7d6, horseW: 0xeae2d0, horseB: 0x7a4e2c, black: 0x26232a, fur: 0xf0ece0, green: 0x5f8a3a, eye: 0x241c16 };
-function baseC(f, r) { r = r || 0.30; f.cyl(0x5a5e6a, r * 0.95, r, 0.065, 0, 0.032, 0, { seg: 16 }); f.cyl(0x3d63b8, r * 0.9, r * 0.96, 0.02, 0, 0.074, 0, { seg: 16 }); }
-function baseH(f, r) { r = r || 0.30; f.cyl(0x6a5e52, r * 0.95, r, 0.065, 0, 0.032, 0, { seg: 16 }); f.cyl(0xa8422e, r * 0.9, r * 0.96, 0.02, 0, 0.074, 0, { seg: 16 }); }
-
-/* 말(馬) 몸통 공용 — x,z 중심, y0 바닥. 앞쪽 +z. 높이 ~0.95 */
-function addHorse(f, x, z, col, mane, y0, saddle, armored) {
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    f.cyl(col, 0.05, 0.042, 0.26, x + sx * 0.10, y0 + 0.20, z + sz * 0.15 + 0.01);
-    f.box(0x3a2c20, 0.10, 0.065, 0.115, x + sx * 0.10, y0 + 0.10, z + sz * 0.15 + 0.01);
-  }
-  f.ball(col, 0.155, 0.15, 0.25, x, y0 + 0.42, z);
-  f.sphere(col, 0.165, x, y0 + 0.45, z + 0.16);
-  f.sphere(col, 0.15, x, y0 + 0.41, z - 0.17);
-  if (armored) { f.box(saddle || 0x3563c9, 0.325, 0.06, 0.26, x, y0 + 0.545, z); f.box(0xc4cfe0, 0.335, 0.022, 0.06, x, y0 + 0.57, z + 0.12); }
-  else f.box(saddle || 0xdba83e, 0.31, 0.045, 0.22, x, y0 + 0.555, z);
-  f.cyl(col, 0.09, 0.112, 0.27, x, y0 + 0.62, z + 0.21, { rx: 0.52 });
-  f.box(col, 0.125, 0.15, 0.22, x, y0 + 0.775, z + 0.31, { rx: 0.22 });
-  f.box(col, 0.10, 0.095, 0.11, x, y0 + 0.735, z + 0.445);
-  f.cone(col, 0.03, 0.085, x - 0.052, y0 + 0.865, z + 0.225); f.cone(col, 0.03, 0.085, x + 0.052, y0 + 0.865, z + 0.225);
-  f.sphere(0x1e1a16, 0.022, x - 0.066, y0 + 0.79, z + 0.36); f.sphere(0x1e1a16, 0.022, x + 0.066, y0 + 0.79, z + 0.36);
-  f.sphere(mane, 0.068, x, y0 + 0.71, z + 0.14); f.sphere(mane, 0.06, x, y0 + 0.79, z + 0.20);
-  f.cone(mane, 0.052, 0.26, x, y0 + 0.43, z - 0.31, { rx: -0.95 });
-  if (armored) { f.box(0x3563c9, 0.30, 0.10, 0.24, x, y0 + 0.48, z + 0.02); f.sphere(0xc4cfe0, 0.04, x, y0 + 0.53, z + 0.14, { sz: 0.5 }); }
-}
-
-/* 말 탄 기병 공용 */
-function addRider(f, x, z, y0, pal, opt) {
-  opt = opt || {};
-  f.cyl(pal.armor, 0.105, 0.125, 0.23, x, y0 + 0.79, z - 0.01);
-  f.sphere(pal.steel || pal.armor, 0.07, x - 0.14, y0 + 0.89, z - 0.01); f.sphere(pal.steel || pal.armor, 0.07, x + 0.14, y0 + 0.89, z - 0.01);
-  f.box(opt.cape || pal.blue || pal.red, 0.24, 0.34, 0.045, x, y0 + 0.78, z - 0.15, { rx: 0.22 });
-  f.sphere(pal.skin, 0.115, x, y0 + 1.01, z);
-  f.sphere(pal.eye, 0.02, x - 0.045, y0 + 1.03, z + 0.105); f.sphere(pal.eye, 0.02, x + 0.045, y0 + 1.03, z + 0.105);
-  // 투구
-  f.dome(opt.helm || pal.steel, 0.13, x, y0 + 1.03, z);
-  f.cyl(opt.helmD || pal.armorD || pal.steelD, 0.135, 0.135, 0.03, x, y0 + 1.022, z, { seg: 12 });
-  f.box(opt.helmD || pal.armorD || pal.steelD, 0.028, 0.085, 0.026, x, y0 + 0.985, z + 0.118);
-  f.sphere(opt.plume || pal.red || pal.blue, 0.04, x, y0 + 1.17, z - 0.03);
-  f.cone(opt.plume || pal.red || pal.blue, 0.04, 0.16, x, y0 + 1.16, z - 0.10, { rx: -0.9 });
-}
-
-/* 초왕 楚 — 항우 (두 개의 꿩 깃털 투구, 대형 도끼창) */
-function figJGKingC() {
-  const f = new Fig(), P = JC; baseC(f, 0.31);
-  // 몸
-  f.cyl(P.armorD, 0.07, 0.075, 0.18, -0.09, 0.18, 0); f.cyl(P.armorD, 0.07, 0.075, 0.18, 0.09, 0.18, 0);
-  f.box(P.leaD, 0.13, 0.09, 0.18, -0.09, 0.11, 0.03); f.box(P.leaD, 0.13, 0.09, 0.18, 0.09, 0.11, 0.03);
-  f.cyl(P.armor, 0.185, 0.225, 0.34, 0, 0.45, 0);
-  f.box(P.steel, 0.25, 0.2, 0.05, 0, 0.49, 0.17);
-  f.cyl(P.clea || 0x3a2c20, 0.23, 0.23, 0.06, 0, 0.30, 0);
-  f.box(P.steel, 0.09, 0.07, 0.03, 0, 0.30, 0.225);
-  f.cyl(P.armor, 0.12, 0.18, 0.12, 0, 0.65, 0);
-  // 푸른 망토
-  f.box(P.blue, 0.42, 0.62, 0.05, 0, 0.42, -0.18, { rx: 0.14 });
-  f.box(P.blueD, 0.44, 0.05, 0.06, 0, 0.14, -0.30);
-  // 어깨 견갑
-  f.sphere(P.steel, 0.095, -0.235, 0.66, 0.0); f.sphere(P.steel, 0.095, 0.235, 0.66, 0.0);
-  f.sphere(P.blue, 0.045, -0.26, 0.73, 0.0); f.sphere(P.blue, 0.045, 0.26, 0.73, 0.0);
-  // 팔
-  f.cyl(P.armor, 0.052, 0.058, 0.25, -0.24, 0.53, 0.04, { rz: 0.55 });
-  f.sphere(P.skin, 0.058, -0.31, 0.44, 0.08);
-  f.cyl(P.armor, 0.052, 0.058, 0.26, 0.26, 0.56, 0.05, { rz: -0.8 });
-  f.sphere(P.skin, 0.06, 0.34, 0.68, 0.09);
-  // 대형 도끼창 (월)
-  f.cyl(P.leaD, 0.03, 0.034, 1.5, 0.38, 0.88, 0.10, { rz: -0.06 });
-  f.cone(P.steel, 0.05, 0.22, 0.33, 1.74, 0.10, { rz: -0.06 });
-  f.extrude(P.steel, [[0, -0.13], [0.18, -0.17], [0.24, 0.0], [0.18, 0.17], [0, 0.13]], 0.03, 0.33, 1.55, 0.10, { ry: 0.25 });
-  f.box(P.blue, 0.09, 0.1, 0.02, 0.375, 1.3, 0.13, { rz: -0.06 });
-  // 머리
-  f.sphere(P.skin, 0.16, 0, 0.85, 0.01);
-  f.ball(P.leaD, 0.13, 0.10, 0.09, 0, 0.765, 0.10);
-  f.sphere(P.eye, 0.024, -0.06, 0.865, 0.15); f.sphere(P.eye, 0.024, 0.06, 0.865, 0.15);
-  f.box(0x7a2a22, 0.09, 0.03, 0.03, 0, 0.79, 0.165);
-  // 투구
-  f.dome(P.steelD, 0.185, 0, 0.885, 0.0);
-  f.cyl(P.steel, 0.195, 0.195, 0.035, 0, 0.878, 0.0, { seg: 14 });
-  f.box(P.steelD, 0.03, 0.12, 0.03, 0, 0.82, 0.165);
-  f.sphere(P.blue, 0.045, 0, 1.075, 0.0);
-  // 두 개의 긴 꿩 깃털 (곡선)
-  f.cyl(P.blue, 0.022, 0.03, 0.36, -0.14, 1.18, -0.02, { rz: 0.55 });
-  f.cyl(P.blue, 0.018, 0.022, 0.34, -0.33, 1.40, -0.03, { rz: 0.95 });
-  f.cone(P.blueD, 0.022, 0.2, -0.51, 1.51, -0.04, { rz: 1.45 });
-  f.cyl(P.blue, 0.022, 0.03, 0.36, 0.14, 1.18, -0.02, { rz: -0.55 });
-  f.cyl(P.blue, 0.018, 0.022, 0.34, 0.33, 1.40, -0.03, { rz: -0.95 });
-  f.cone(P.blueD, 0.022, 0.2, 0.51, 1.51, -0.04, { rz: -1.45 });
-  return f;
-}
-
-/* 초 차 車 — 돌격 전차(가시) + 검은 말 + 창병 */
-function figJGRookC() {
-  const f = new Fig(), P = JC; baseC(f, 0.31);
-  // 검은 말 (앞쪽)
-  addHorse(f, 0, 0.17, P.black, P.blackD, 0.0, 0x3b4a70, true);
-  // 전차 몸체
-  f.box(P.armor, 0.36, 0.30, 0.42, 0, 0.34, -0.15);
-  f.box(P.blue, 0.375, 0.06, 0.43, 0, 0.50, -0.15);
-  f.box(P.steel, 0.30, 0.18, 0.03, 0, 0.36, 0.075);
-  f.sphere(P.blue, 0.045, 0, 0.37, 0.10, { sz: 0.5 });
-  // 가시 돌격판
-  f.box(P.steelD, 0.34, 0.12, 0.05, 0, 0.36, 0.09);
-  for (const sx of [-0.13, 0, 0.13]) f.cone(P.steel, 0.04, 0.18, sx, 0.36, 0.20, { rx: Math.PI / 2 });
-  // 바퀴
-  for (const sx of [-1, 1]) { f.cyl(P.leaD, 0.14, 0.14, 0.05, sx * 0.20, 0.24, -0.20, { rz: Math.PI / 2, seg: 14 }); f.sphere(P.steel, 0.045, sx * 0.235, 0.24, -0.20, { sx: 0.5 }); }
-  // 창병 (전차 위)
-  f.cyl(P.armor, 0.105, 0.12, 0.24, 0, 0.66, -0.16);
-  f.sphere(P.steel, 0.068, -0.14, 0.76, -0.16); f.sphere(P.steel, 0.068, 0.14, 0.76, -0.16);
-  f.sphere(P.skin, 0.115, 0, 0.89, -0.15);
-  f.sphere(P.eye, 0.02, -0.04, 0.91, -0.05); f.sphere(P.eye, 0.02, 0.04, 0.91, -0.05);
-  f.dome(P.steelD, 0.13, 0, 0.91, -0.15);
-  f.cyl(P.armorD, 0.135, 0.135, 0.03, 0, 0.905, -0.15, { seg: 12 });
-  f.sphere(P.blue, 0.042, 0, 1.06, -0.17); f.cone(P.blue, 0.04, 0.16, 0, 1.05, -0.25, { rx: -0.9 });
-  f.cyl(P.armor, 0.045, 0.05, 0.22, 0.16, 0.82, -0.10, { rz: -0.8 });
-  f.sphere(P.skin, 0.05, 0.235, 0.90, -0.07);
-  f.cyl(P.wood, 0.022, 0.022, 0.86, 0.27, 1.02, 0.0, { rx: 1.05 });
-  f.cone(P.steel, 0.045, 0.16, 0.27, 1.10, 0.46, { rx: 1.05 });
-  f.box(P.blue, 0.08, 0.09, 0.015, 0.27, 1.08, 0.28, { rx: 1.05 });
-  f.cyl(P.armor, 0.045, 0.05, 0.2, -0.15, 0.80, -0.12, { rz: 0.6 });
-  f.sphere(P.skin, 0.05, -0.215, 0.72, -0.08);
-  return f;
-}
-
-/* 초 포 包 — 호랑이 머리 목재 투석기 */
-function figJGCannonC() {
-  const f = new Fig(), P = JC; baseC(f, 0.31);
-  // 바퀴
-  f.cyl(P.woodD, 0.14, 0.14, 0.06, -0.19, 0.22, -0.08, { rz: Math.PI / 2, seg: 14 });
-  f.cyl(P.woodD, 0.14, 0.14, 0.06, 0.19, 0.22, -0.08, { rz: Math.PI / 2, seg: 14 });
-  f.sphere(P.steel, 0.045, -0.225, 0.22, -0.08, { sx: 0.5 }); f.sphere(P.steel, 0.045, 0.225, 0.22, -0.08, { sx: 0.5 });
-  // 받침대 A자 프레임
-  f.box(P.wood, 0.36, 0.08, 0.34, 0, 0.16, -0.08);
-  f.cyl(P.wood, 0.045, 0.055, 0.62, -0.13, 0.50, -0.02, { rz: 0.22, rx: 0.12 });
-  f.cyl(P.wood, 0.045, 0.055, 0.62, 0.13, 0.50, -0.02, { rz: -0.22, rx: 0.12 });
-  f.cyl(P.woodD, 0.05, 0.05, 0.34, 0, 0.76, 0.02, { rz: Math.PI / 2 });
-  // 투척대 + 돌
-  f.box(P.wood, 0.09, 0.72, 0.07, 0, 0.72, -0.02, { rx: 0.5 });
-  f.box(P.woodD, 0.13, 0.1, 0.09, 0, 1.04, 0.19);
-  f.sphere(P.stone, 0.095, 0, 1.13, 0.22);
-  f.sphere(P.stone, 0.05, 0.05, 1.20, 0.20); f.sphere(P.stone, 0.045, -0.04, 1.21, 0.24);
-  // 밧줄
-  f.cyl(P.lea, 0.014, 0.014, 0.42, 0, 0.86, 0.10, { rx: 0.62 });
-  // 호랑이 머리 장식 (앞)
-  f.sphere(P.yellow, 0.15, 0, 0.42, 0.20, { sz: 0.9 });
-  f.sphere(P.yellow, 0.06, -0.11, 0.54, 0.19); f.sphere(P.yellow, 0.06, 0.11, 0.54, 0.19);
-  f.sphere(P.bone, 0.045, 0, 0.38, 0.33, { sz: 0.7 });
-  f.box(0x3a2412, 0.035, 0.10, 0.02, -0.055, 0.47, 0.325, { rz: 0.3 }); f.box(0x3a2412, 0.035, 0.10, 0.02, 0.055, 0.47, 0.325, { rz: -0.3 });
-  f.sphere(0x241c16, 0.024, -0.065, 0.46, 0.33); f.sphere(0x241c16, 0.024, 0.065, 0.46, 0.33);
-  f.box(P.blue, 0.12, 0.45, 0.02, -0.185, 0.44, 0.05, { rz: 0.06 }); f.box(P.blue, 0.12, 0.45, 0.02, 0.185, 0.44, 0.05, { rz: -0.06 });
-  // 돌무더기
-  f.sphere(P.stone, 0.07, -0.2, 0.14, 0.16); f.sphere(P.stone, 0.065, -0.09, 0.13, 0.22); f.sphere(P.stone, 0.06, -0.15, 0.25, 0.20);
-  return f;
-}
-
-/* 초 마 馬 — 검은 말 탄 중기병 (긴 창) */
-function figJGHorseC() {
-  const f = new Fig(), P = JC; baseC(f, 0.30);
-  addHorse(f, 0, 0.05, P.black, P.blackD, 0.0, P.blue, true);
-  addRider(f, 0, -0.02, 0.03, Object.assign({}, P, { armor: P.armor, steel: P.steel, armorD: P.armorD }), { cape: P.blue, helm: P.steelD, helmD: P.steel, plume: P.blue });
-  // 긴 창 + 푸른 깃발
-  f.cyl(P.armor, 0.042, 0.048, 0.22, 0.185, 0.94, 0.06, { rz: -0.9 });
-  f.sphere(P.skin, 0.05, 0.24, 1.0, 0.09);
-  f.cyl(P.lea, 0.022, 0.024, 1.36, 0.29, 1.12, 0.14, { rz: -0.06, rx: 0.12 });
-  f.cone(P.steel, 0.05, 0.18, 0.24, 1.82, 0.32, { rz: -0.06, rx: 0.12 });
-  f.box(P.blue, 0.1, 0.13, 0.015, 0.345, 1.50, 0.24, { rz: -0.06, rx: 0.12 });
-  f.cyl(P.armor, 0.042, 0.048, 0.2, -0.175, 0.86, 0.03, { rz: 0.5 });
-  f.sphere(P.skin, 0.05, -0.235, 0.79, 0.07);
-  return f;
-}
-
-/* 초 상 象 — 가시 갑옷 코끼리 (엄니 칼날) */
-function figJGElephantC() {
-  const f = new Fig(), P = JC; baseC(f, 0.32);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    f.cyl(0x777b86, 0.075, 0.085, 0.28, sx * 0.15, 0.20, sz * 0.17); f.box(0x4a4a54, 0.16, 0.07, 0.17, sx * 0.15, 0.10, sz * 0.17);
-  }
-  f.ball(0x8f939d, 0.24, 0.235, 0.32, 0, 0.53, -0.02);
-  f.sphere(0x8f939d, 0.23, 0, 0.58, 0.20);
-  // 갑옷 판
-  f.box(P.armor, 0.44, 0.06, 0.42, 0, 0.735, -0.02);
-  f.box(P.blue, 0.46, 0.045, 0.16, 0, 0.705, 0.14);
-  f.box(P.blue, 0.46, 0.045, 0.16, 0, 0.705, -0.18);
-  for (const sx of [-0.17, 0.17]) for (const sz of [-0.15, 0.02]) f.cone(P.steel, 0.04, 0.13, sx, 0.82, sz);
-  f.sphere(P.steel, 0.04, 0, 0.80, 0.17);
-  // 머리
-  f.sphere(0x8f939d, 0.175, 0, 0.68, 0.34);
-  f.ball(0x8f939d, 0.075, 0.085, 0.2, 0, 0.52, 0.47);
-  f.cyl(0x8f939d, 0.055, 0.07, 0.3, 0, 0.42, 0.52, { rx: 0.45 });
-  f.sphere(0x8f939d, 0.055, 0, 0.30, 0.60);
-  // 귀
-  f.ball(0x7d818c, 0.13, 0.16, 0.03, -0.19, 0.68, 0.28, { rz: 0.25 }); f.ball(0x7d818c, 0.13, 0.16, 0.03, 0.19, 0.68, 0.28, { rz: -0.25 });
-  // 엄니 + 칼날
-  f.cyl(P.bone, 0.028, 0.05, 0.26, -0.10, 0.56, 0.52, { rx: 1.15, rz: 0.35 }); f.cyl(P.bone, 0.028, 0.05, 0.26, 0.10, 0.56, 0.52, { rx: 1.15, rz: -0.35 });
-  f.extrude(P.steel, [[0, 0], [0.34, -0.06], [0.34, 0.06], [0, 0.03]], 0.02, -0.24, 0.60, 0.60, { ry: 0.5 }); f.extrude(P.steel, [[0, 0], [0.34, -0.06], [0.34, 0.06], [0, 0.03]], 0.02, 0.24, 0.60, 0.60, { ry: -0.5 });
-  f.sphere(0x241c16, 0.024, -0.11, 0.72, 0.47); f.sphere(0x241c16, 0.024, 0.11, 0.72, 0.47);
-  // 이마 철모
-  f.dome(P.steelD, 0.135, 0, 0.74, 0.34);
-  f.sphere(P.blue, 0.04, 0, 0.88, 0.32);
-  return f;
-}
-
-/* 초 사 士 — 쌍도끼 맹장 */
-function figJGGuardC() {
-  const f = new Fig(), P = JC; baseC(f, 0.30);
-  f.cyl(P.armorD, 0.07, 0.075, 0.17, -0.09, 0.17, 0); f.cyl(P.armorD, 0.07, 0.075, 0.17, 0.09, 0.17, 0);
-  f.box(P.leaD, 0.13, 0.085, 0.17, -0.09, 0.105, 0.03); f.box(P.leaD, 0.13, 0.085, 0.17, 0.09, 0.105, 0.03);
-  f.cyl(P.armor, 0.175, 0.215, 0.33, 0, 0.43, 0);
-  f.box(P.steel, 0.24, 0.22, 0.05, 0, 0.46, 0.16);
-  f.cyl(P.leaD, 0.22, 0.22, 0.055, 0, 0.29, 0); f.box(P.steel, 0.085, 0.065, 0.03, 0, 0.29, 0.215);
-  f.box(P.blue, 0.36, 0.46, 0.045, 0, 0.42, -0.17, { rx: 0.12 });
-  f.sphere(P.steel, 0.09, -0.225, 0.63, 0.0); f.sphere(P.steel, 0.09, 0.225, 0.63, 0.0);
-  // 팔 + 도끼 두 자루
-  for (const sx of [-1, 1]) {
-    f.cyl(P.armor, 0.05, 0.056, 0.24, sx * 0.235, 0.52, 0.04, { rz: sx * 0.65 });
-    f.sphere(P.skin, 0.058, sx * 0.305, 0.43, 0.09);
-    f.cyl(P.lea, 0.026, 0.03, 0.52, sx * 0.345, 0.56, 0.10, { rz: -sx * 0.2 });
-    f.extrude(P.steel, [[0, -0.11], [0.16, -0.14], [0.21, 0], [0.16, 0.14], [0, 0.11]], 0.03, sx * 0.43, 0.83, 0.10, { ry: sx * 0.2 + (sx < 0 ? Math.PI : 0) });
-  }
-  // 머리 · 수염
-  f.sphere(P.skin, 0.16, 0, 0.83, 0.01);
-  f.ball(P.blackD, 0.125, 0.1, 0.085, 0, 0.745, 0.10);
-  f.sphere(P.eye, 0.024, -0.06, 0.845, 0.15); f.sphere(P.eye, 0.024, 0.06, 0.845, 0.15);
-  f.dome(P.steelD, 0.185, 0, 0.865, 0);
-  f.cyl(P.steel, 0.195, 0.195, 0.035, 0, 0.858, 0, { seg: 14 });
-  f.box(P.steelD, 0.032, 0.12, 0.03, 0, 0.80, 0.165);
-  f.cone(P.steel, 0.04, 0.14, 0, 1.08, 0.0);
-  f.sphere(P.blue, 0.045, 0, 0.99, 0.16);
-  return f;
-}
-
-/* 초 졸 卒 — 민첩한 도끼·원방패 병사 */
-function figJGSoldierC() {
-  const f = new Fig(), P = JC; baseC(f, 0.30);
-  f.cyl(P.armorD, 0.062, 0.068, 0.17, -0.08, 0.165, 0); f.cyl(P.armorD, 0.062, 0.068, 0.17, 0.08, 0.165, 0);
-  f.box(P.leaD, 0.115, 0.075, 0.16, -0.08, 0.10, 0.03); f.box(P.leaD, 0.115, 0.075, 0.16, 0.08, 0.10, 0.03);
-  f.cyl(P.armor, 0.15, 0.185, 0.29, 0, 0.40, 0);
-  f.box(P.steel, 0.19, 0.19, 0.05, 0, 0.42, 0.145);
-  f.cyl(P.leaD, 0.19, 0.19, 0.05, 0, 0.28, 0); f.box(P.steel, 0.07, 0.055, 0.03, 0, 0.28, 0.19);
-  f.cyl(P.armor, 0.045, 0.052, 0.21, -0.20, 0.44, 0.03, { rz: 0.55 }); f.sphere(P.skin, 0.052, -0.255, 0.36, 0.06);
-  f.cyl(P.armor, 0.045, 0.052, 0.21, 0.21, 0.48, 0.03, { rz: -0.78 }); f.sphere(P.skin, 0.054, 0.285, 0.55, 0.06);
-  // 원방패
-  f.cyl(P.blueD, 0.145, 0.145, 0.038, -0.265, 0.40, 0.10, { rx: Math.PI / 2 });
-  f.cyl(P.steel, 0.15, 0.15, 0.02, -0.265, 0.40, 0.085, { rx: Math.PI / 2 });
-  f.sphere(P.steel, 0.04, -0.265, 0.40, 0.125, { sz: 0.6 });
-  // 도끼
-  f.cyl(P.wood, 0.024, 0.028, 0.46, 0.355, 0.72, 0.07, { rz: -0.45 });
-  f.extrude(P.steel, [[0, -0.09], [0.13, -0.115], [0.17, 0], [0.13, 0.115], [0, 0.09]], 0.026, 0.45, 0.93, 0.07, { ry: 0.2 - Math.PI / 2 });
-  // 머리
-  f.sphere(P.skin, 0.15, 0, 0.72, 0);
-  f.sphere(P.eye, 0.023, -0.055, 0.735, 0.138); f.sphere(P.eye, 0.023, 0.055, 0.735, 0.138);
-  f.dome(P.steelD, 0.17, 0, 0.75, 0);
-  f.cyl(P.steel, 0.18, 0.18, 0.03, 0, 0.745, 0, { seg: 14 });
-  f.box(P.steelD, 0.028, 0.1, 0.028, 0, 0.70, 0.15);
-  f.sphere(P.blue, 0.04, 0, 0.93, -0.01); f.cone(P.blue, 0.038, 0.15, 0, 0.93, -0.09, { rx: -0.9 });
-  return f;
-}
-
-/* 한왕 漢 — 유방 (용포, 면류관, 금검, 옥 두루마리) */
-function figJGKingH() {
-  const f = new Fig(), P = JH; baseH(f, 0.31);
-  // 용포(치마)
-  f.lathe(P.red, [[0.0, 0.0], [0.275, 0.07], [0.25, 0.17], [0.2, 0.42], [0.155, 0.62], [0.14, 0.78], [0.0, 0.78]], 0, 0, 0);
-  f.box(P.gold, 0.07, 0.58, 0.03, 0, 0.38, 0.205, { rx: -0.25 });
-  f.box(P.gold, 0.2, 0.045, 0.035, 0, 0.56, 0.195, { rx: -0.25 });
-  f.box(P.redD, 0.36, 0.5, 0.045, 0, 0.52, -0.17, { rx: 0.12 });
-  f.cyl(P.gold, 0.155, 0.16, 0.05, 0, 0.78, 0);
-  f.cyl(P.red, 0.12, 0.14, 0.21, 0, 0.86, 0);
-  f.box(P.gold, 0.12, 0.16, 0.03, 0, 0.88, 0.15);
-  // 팔
-  f.cyl(P.red, 0.055, 0.062, 0.24, -0.19, 0.84, 0.05, { rz: 0.85 });
-  f.sphere(P.skin, 0.055, -0.27, 0.74, 0.13);
-  f.cyl(P.red, 0.055, 0.062, 0.24, 0.19, 0.84, 0.05, { rz: -0.85 });
-  f.sphere(P.skin, 0.055, 0.27, 0.74, 0.13);
-  // 금검 (오른손 — 비스듬히 치켜든 검)
-  f.cyl(P.goldD, 0.024, 0.028, 0.2, -0.33, 0.70, 0.20, { rz: -0.35 });
-  f.box(P.gold, 0.15, 0.045, 0.05, -0.365, 0.80, 0.20, { rz: -0.35 });
-  f.box(0xf2cf5a, 0.06, 0.5, 0.025, -0.47, 1.08, 0.20, { rz: -0.35 });
-  f.cone(0xf2cf5a, 0.05, 0.16, -0.555, 1.34, 0.20, { rz: -0.35, sz: 0.4 });
-  // 옥 두루마리 (왼손)
-  f.cyl(0x3fa36a, 0.035, 0.035, 0.24, 0.33, 0.78, 0.17, { rz: -0.5, rx: 0.3 });
-  f.cyl(P.gold, 0.03, 0.03, 0.03, 0.39, 0.89, 0.14, { rz: -0.5, rx: 0.3 }); f.cyl(P.gold, 0.03, 0.03, 0.03, 0.27, 0.67, 0.20, { rz: -0.5, rx: 0.3 });
-  // 머리 · 수염
-  f.sphere(P.skin, 0.155, 0, 1.0, 0.0);
-  f.ball(P.black, 0.115, 0.095, 0.085, 0, 0.905, 0.095);
-  f.sphere(P.eye, 0.023, -0.055, 1.015, 0.14); f.sphere(P.eye, 0.023, 0.055, 1.015, 0.14);
-  f.box(0x8a3a2c, 0.07, 0.018, 0.02, 0, 0.955, 0.152);
-  // 관모(검은 모자)
-  f.cyl(P.black, 0.13, 0.135, 0.2, 0, 1.22, 0, { seg: 12 });
-  f.box(P.black, 0.46, 0.055, 0.04, 0, 1.35, 0.04);
-  f.box(P.gold, 0.48, 0.02, 0.05, 0, 1.385, 0.04);
-  // 면류관 — 앞뒤로 늘어뜨린 구슬 줄
-  for (let i = 0; i < 5; i++) {
-    const x = -0.18 + i * 0.09;
-    f.cyl(P.gold, 0.01, 0.01, 0.13, x, 1.30, 0.14);
-    f.sphere(P.white, 0.018, x, 1.23, 0.14, { glow: false });
-    f.cyl(P.gold, 0.01, 0.01, 0.12, x, 1.30, -0.07);
-  }
-  return f;
-}
-
-/* 한 차 車 — 방패벽 전차 + 연노(연발 석궁) */
-function figJGRookH() {
-  const f = new Fig(), P = JH; baseH(f, 0.31);
-  addHorse(f, 0, 0.17, P.horseB, 0x4a2e18, 0.0, P.red, false);
-  // 전차 몸체(붉은 방패벽)
-  f.box(P.wood, 0.36, 0.30, 0.42, 0, 0.34, -0.15);
-  f.box(P.red, 0.375, 0.08, 0.43, 0, 0.505, -0.15);
-  f.box(P.redD, 0.30, 0.24, 0.04, 0, 0.38, 0.085);
-  f.box(P.gold, 0.32, 0.035, 0.05, 0, 0.50, 0.085); f.box(P.gold, 0.32, 0.035, 0.05, 0, 0.27, 0.085);
-  f.sphere(P.gold, 0.05, 0, 0.38, 0.115, { sz: 0.5 });
-  for (const sx of [-1, 1]) { f.box(P.red, 0.05, 0.26, 0.3, sx * 0.19, 0.38, -0.2); f.box(P.gold, 0.055, 0.04, 0.31, sx * 0.19, 0.51, -0.2); }
-  for (const sx of [-1, 1]) { f.cyl(P.woodD, 0.14, 0.14, 0.05, sx * 0.20, 0.24, -0.20, { rz: Math.PI / 2, seg: 14 }); f.sphere(P.gold, 0.045, sx * 0.235, 0.24, -0.20, { sx: 0.5 }); }
-  // 석궁병 + 연노
-  f.cyl(P.armor, 0.105, 0.12, 0.24, 0, 0.66, -0.16);
-  f.sphere(P.red, 0.068, -0.14, 0.76, -0.16); f.sphere(P.red, 0.068, 0.14, 0.76, -0.16);
-  f.sphere(P.skin, 0.115, 0, 0.89, -0.15);
-  f.sphere(P.eye, 0.02, -0.04, 0.91, -0.05); f.sphere(P.eye, 0.02, 0.04, 0.91, -0.05);
-  f.dome(P.gold, 0.13, 0, 0.91, -0.15);
-  f.cyl(P.redD, 0.135, 0.135, 0.03, 0, 0.905, -0.15, { seg: 12 });
-  f.sphere(P.red, 0.042, 0, 1.06, -0.17); f.cone(P.red, 0.04, 0.16, 0, 1.05, -0.25, { rx: -0.9 });
-  f.cyl(P.armor, 0.045, 0.05, 0.22, 0.165, 0.82, -0.08, { rz: -0.9 }); f.sphere(P.skin, 0.05, 0.235, 0.89, -0.03);
-  // 연노(연발 석궁)
-  f.box(P.woodD, 0.07, 0.07, 0.48, 0.27, 0.98, 0.10);
-  f.box(P.wood, 0.30, 0.035, 0.04, 0.27, 1.0, 0.24);
-  f.box(P.gold, 0.06, 0.05, 0.12, 0.27, 1.03, 0.20);
-  f.box(P.steel, 0.02, 0.02, 0.3, 0.22, 1.03, 0.16); f.box(P.steel, 0.02, 0.02, 0.3, 0.32, 1.03, 0.16);
-  f.cyl(P.armor, 0.045, 0.05, 0.2, -0.15, 0.80, -0.12, { rz: 0.6 }); f.sphere(P.skin, 0.05, -0.215, 0.72, -0.08);
-  return f;
-}
-
-/* 한 포 砲 — 청동 바퀴 대포 + 포수 */
-function figJGCannonH() {
-  const f = new Fig(), P = JH; baseH(f, 0.31);
-  // 포대 바퀴
-  for (const sx of [-1, 1]) { f.cyl(P.woodD, 0.15, 0.15, 0.055, sx * 0.19, 0.23, 0.02, { rz: Math.PI / 2, seg: 14 }); f.sphere(P.gold, 0.045, sx * 0.222, 0.23, 0.02, { sx: 0.5 }); }
-  f.box(P.wood, 0.34, 0.08, 0.26, 0, 0.20, 0.0);
-  f.box(P.woodD, 0.3, 0.34, 0.08, 0, 0.40, -0.10);
-  // 청동 대포 (앞으로 비스듬히)
-  f.cyl(P.bronze, 0.085, 0.115, 0.56, 0, 0.60, 0.08, { rx: 1.05 });
-  f.cyl(P.bronzeD, 0.115, 0.115, 0.05, 0, 0.44, 0.21, { rx: 1.05 });
-  f.cyl(P.bronzeD, 0.095, 0.095, 0.045, 0, 0.67, 0.02, { rx: 1.05 });
-  f.cyl(P.bronzeD, 0.07, 0.07, 0.04, 0, 0.79, -0.09, { rx: 1.05 });
-  f.sphere(P.black, 0.09, 0, 0.46, 0.24);
-  // 포수 (빨간 모자)
-  f.cyl(P.red, 0.09, 0.11, 0.28, -0.08, 0.42, -0.20);
-  f.sphere(P.skin, 0.105, -0.08, 0.66, -0.20);
-  f.sphere(P.eye, 0.019, -0.11, 0.675, -0.10); f.sphere(P.eye, 0.019, -0.05, 0.675, -0.10);
-  f.dome(P.redD, 0.115, -0.08, 0.68, -0.20);
-  f.sphere(P.red, 0.035, -0.08, 0.81, -0.22);
-  f.cyl(P.red, 0.035, 0.04, 0.2, 0.03, 0.56, -0.14, { rz: -0.8 }); f.sphere(P.skin, 0.04, 0.10, 0.62, -0.10);
-  // 횃불
-  f.cyl(P.wood, 0.015, 0.018, 0.3, 0.14, 0.70, -0.08, { rz: -0.35 });
-  f.sphere(0xffb03a, 0.045, 0.195, 0.86, -0.08, { glow: true }); f.cone(0xff7a22, 0.035, 0.1, 0.20, 0.93, -0.08, { glow: true });
-  // 포탄 더미
-  f.sphere(P.black, 0.06, 0.16, 0.14, 0.20); f.sphere(P.black, 0.055, 0.24, 0.13, 0.14); f.sphere(P.black, 0.05, 0.19, 0.22, 0.15);
-  return f;
-}
-
-/* 한 마 馬 — 흰 말 탄 궁기병 */
-function figJGHorseH() {
-  const f = new Fig(), P = JH; baseH(f, 0.30);
-  addHorse(f, 0, 0.05, P.horseW, 0xd8cdb8, 0.0, P.red, false);
-  addRider(f, 0, -0.02, 0.03, Object.assign({}, P, { armor: P.red, steel: P.gold, armorD: P.redD }), { cape: P.red, helm: P.gold, helmD: P.redD, plume: P.red });
-  // 활
-  f.cyl(P.armor, 0.04, 0.046, 0.22, 0.19, 0.92, 0.07, { rz: -1.15 }); f.sphere(P.skin, 0.05, 0.27, 0.97, 0.11);
-  f.torus(P.wood, 0.24, 0.018, 0.33, 1.0, 0.14, { rx: 0.2, ry: Math.PI / 2, }); // 활 몸체(반원 느낌)
-  f.box(P.wood, 0.02, 0.02, 0.02, 0.33, 1.0, 0.14);
-  f.cyl(P.wood, 0.011, 0.011, 0.44, 0.33, 1.0, 0.145, { rx: 0.35 });
-  f.cone(P.steel, 0.02, 0.07, 0.33, 1.0, 0.37, { rx: 1.25 });
-  f.box(P.red, 0.03, 0.06, 0.07, 0.33, 1.0, 0.01, { rx: 0.35 });
-  f.cyl(P.armor, 0.04, 0.046, 0.2, -0.175, 0.86, 0.03, { rz: 0.6 }); f.sphere(P.skin, 0.05, -0.235, 0.78, 0.08);
-  // 등에 화살통
-  f.cyl(P.lea, 0.045, 0.05, 0.26, -0.12, 0.95, -0.15, { rz: 0.3 });
-  f.cone(P.red, 0.04, 0.08, -0.17, 1.10, -0.15, { rz: 0.3 });
-  return f;
-}
-
-/* 한 상 象 — 하우다(망루)를 태운 황실 코끼리 + 궁수 + 붉은 깃발 */
-function figJGElephantH() {
-  const f = new Fig(), P = JH; baseH(f, 0.32);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    f.cyl(0x8f8a82, 0.075, 0.085, 0.28, sx * 0.15, 0.20, sz * 0.17); f.box(P.gold, 0.16, 0.07, 0.17, sx * 0.15, 0.10, sz * 0.17);
-  }
-  f.ball(0x9a958c, 0.24, 0.235, 0.32, 0, 0.53, -0.02);
-  f.sphere(0x9a958c, 0.23, 0, 0.58, 0.20);
-  // 붉은 등덮개
-  f.box(P.red, 0.46, 0.05, 0.46, 0, 0.74, -0.02);
-  f.box(P.gold, 0.48, 0.02, 0.1, 0, 0.77, 0.16); f.box(P.gold, 0.48, 0.02, 0.1, 0, 0.77, -0.20);
-  for (const sx of [-1, 1]) f.box(P.gold, 0.04, 0.3, 0.3, sx * 0.235, 0.58, -0.02);
-  f.sphere(0x241c16, 0.05, 0, 0.52, 0.44, { sz: 0.5 });
-  // 하우다 — 망루 집
-  f.box(P.wood, 0.36, 0.06, 0.34, 0, 0.80, -0.04);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.cyl(P.red, 0.028, 0.032, 0.34, sx * 0.15, 0.99, -0.04 + sz * 0.14);
-  f.box(P.red, 0.38, 0.07, 0.36, 0, 1.15, -0.04);
-  f.box(P.gold, 0.4, 0.025, 0.38, 0, 1.19, -0.04);
-  // 지붕 (팔작지붕 느낌: 낮은 피라미드)
-  f.cone(P.redD, 0.34, 0.2, 0, 1.31, -0.04, { seg: 4, ry: Math.PI / 4 });
-  f.sphere(P.gold, 0.035, 0, 1.43, -0.04);
-  // 깃발
-  f.cyl(P.woodD, 0.016, 0.018, 0.42, 0.0, 1.62, -0.04);
-  f.box(P.red, 0.26, 0.15, 0.015, 0.14, 1.75, -0.04);
-  f.sphere(P.gold, 0.03, 0.14, 1.75, -0.04, { sz: 0.3 });
-  // 궁수 (망루 안)
-  f.cyl(P.red, 0.075, 0.09, 0.18, 0.03, 1.02, -0.03);
-  f.sphere(P.skin, 0.09, 0.03, 1.14, -0.03);
-  f.dome(P.gold, 0.10, 0.03, 1.16, -0.03);
-  f.sphere(P.red, 0.032, 0.03, 1.27, -0.05);
-  f.torus(P.wood, 0.17, 0.014, 0.13, 1.13, 0.02, { ry: Math.PI / 2 });
-  f.cyl(P.wood, 0.01, 0.01, 0.3, 0.13, 1.13, 0.02, { rx: 0.3 });
-  // 머리
-  f.sphere(0x9a958c, 0.175, 0, 0.68, 0.34);
-  f.ball(0x9a958c, 0.075, 0.085, 0.2, 0, 0.52, 0.47);
-  f.cyl(0x9a958c, 0.055, 0.07, 0.3, 0, 0.42, 0.52, { rx: 0.45 }); f.sphere(0x9a958c, 0.055, 0, 0.30, 0.60);
-  f.ball(0x8a857e, 0.13, 0.16, 0.03, -0.19, 0.68, 0.28, { rz: 0.25 }); f.ball(0x8a857e, 0.13, 0.16, 0.03, 0.19, 0.68, 0.28, { rz: -0.25 });
-  f.cyl(P.bone, 0.028, 0.05, 0.26, -0.10, 0.56, 0.52, { rx: 1.15, rz: 0.35 }); f.cyl(P.bone, 0.028, 0.05, 0.26, 0.10, 0.56, 0.52, { rx: 1.15, rz: -0.35 });
-  f.sphere(0x241c16, 0.024, -0.11, 0.72, 0.47); f.sphere(0x241c16, 0.024, 0.11, 0.72, 0.47);
-  // 이마 장식
-  f.box(P.red, 0.2, 0.06, 0.03, 0, 0.80, 0.44); f.box(P.gold, 0.08, 0.08, 0.035, 0, 0.81, 0.445);
-  return f;
-}
-
-/* 한 사 士 — 붉은 도포의 책사 (깃털 부채 + 검) */
-function figJGGuardH() {
-  const f = new Fig(), P = JH; baseH(f, 0.30);
-  f.lathe(P.red, [[0.0, 0.0], [0.255, 0.07], [0.235, 0.16], [0.19, 0.38], [0.145, 0.6], [0.12, 0.72], [0.0, 0.72]], 0, 0, 0);
-  f.box(P.gold, 0.07, 0.5, 0.03, 0, 0.36, 0.19, { rx: -0.2 });
-  f.box(P.redD, 0.34, 0.46, 0.045, 0, 0.46, -0.17, { rx: 0.12 });
-  f.cyl(P.red, 0.11, 0.13, 0.2, 0, 0.80, 0);
-  f.box(0xf0e8d6, 0.16, 0.12, 0.04, 0, 0.80, 0.135);
-  // 팔
-  f.cyl(P.red, 0.05, 0.06, 0.22, -0.18, 0.78, 0.05, { rz: 0.75 }); f.sphere(P.skin, 0.05, -0.25, 0.7, 0.13);
-  f.cyl(P.red, 0.05, 0.06, 0.22, 0.18, 0.80, 0.07, { rz: -0.9 }); f.sphere(P.skin, 0.05, 0.27, 0.74, 0.15);
-  // 깃털 부채
-  f.cyl(P.woodD, 0.012, 0.014, 0.14, 0.29, 0.79, 0.17, { rz: -0.5 });
-  f.extrude(P.fur, [[0, 0], [0.16, -0.15], [0.28, -0.05], [0.27, 0.1], [0.14, 0.16], [0, 0.03]], 0.025, 0.32, 0.88, 0.19, { rz: -0.5 });
-  f.sphere(P.gold, 0.028, 0.355, 0.875, 0.19);
-  // 검 (허리)
-  f.cyl(P.woodD, 0.02, 0.022, 0.42, -0.2, 0.5, 0.02, { rz: 0.5 });
-  f.box(P.gold, 0.09, 0.035, 0.04, -0.12, 0.55, 0.05, { rz: 0.5 });
-  // 머리 · 수염
-  f.sphere(P.skin, 0.15, 0, 0.94, 0.0);
-  f.ball(P.black, 0.11, 0.09, 0.08, 0, 0.85, 0.09);
-  f.sphere(P.eye, 0.023, -0.055, 0.955, 0.135); f.sphere(P.eye, 0.023, 0.055, 0.955, 0.135);
-  // 관모 (검은 높은 모자 + 금테)
-  f.cyl(P.black, 0.125, 0.13, 0.26, 0, 1.16, 0, { seg: 12 });
-  f.cyl(P.gold, 0.132, 0.135, 0.035, 0, 1.055, 0, { seg: 12 });
-  f.box(P.black, 0.24, 0.05, 0.14, 0, 1.30, 0);
-  return f;
-}
-
-/* 한 병 兵 — 황실 창·큰 직사각 방패 병사 */
-function figJGSoldierH() {
-  const f = new Fig(), P = JH; baseH(f, 0.30);
-  f.cyl(P.armorD, 0.062, 0.068, 0.17, -0.08, 0.165, 0); f.cyl(P.armorD, 0.062, 0.068, 0.17, 0.08, 0.165, 0);
-  f.box(P.lea, 0.115, 0.075, 0.16, -0.08, 0.10, 0.03); f.box(P.lea, 0.115, 0.075, 0.16, 0.08, 0.10, 0.03);
-  f.cyl(P.red, 0.15, 0.185, 0.29, 0, 0.40, 0);
-  f.box(P.gold, 0.2, 0.06, 0.05, 0, 0.47, 0.14); f.box(P.gold, 0.2, 0.06, 0.05, 0, 0.35, 0.14); f.box(P.gold, 0.06, 0.2, 0.05, 0, 0.41, 0.14);
-  f.cyl(P.lea, 0.19, 0.19, 0.05, 0, 0.28, 0);
-  // 팔 + 창
-  f.cyl(P.red, 0.045, 0.052, 0.21, 0.20, 0.46, 0.03, { rz: -0.75 }); f.sphere(P.skin, 0.052, 0.27, 0.54, 0.06);
-  f.cyl(P.wood, 0.022, 0.024, 1.12, 0.31, 0.78, 0.07);
-  f.cone(P.steel, 0.05, 0.18, 0.31, 1.43, 0.07);
-  f.box(P.red, 0.09, 0.11, 0.02, 0.335, 1.27, 0.05); f.cone(P.red, 0.036, 0.12, 0.32, 1.24, 0.045, { rx: Math.PI });
-  // 큰 직사각 방패 (왼팔)
-  f.cyl(P.red, 0.045, 0.052, 0.2, -0.20, 0.42, 0.03, { rz: 0.5 });
-  f.box(P.redD, 0.26, 0.52, 0.045, -0.25, 0.42, 0.11);
-  f.box(P.gold, 0.28, 0.04, 0.055, -0.25, 0.68, 0.11); f.box(P.gold, 0.28, 0.04, 0.055, -0.25, 0.16, 0.11);
-  f.box(P.gold, 0.04, 0.52, 0.055, -0.13, 0.42, 0.11); f.box(P.gold, 0.04, 0.52, 0.055, -0.37, 0.42, 0.11);
-  f.sphere(P.gold, 0.055, -0.25, 0.42, 0.14, { sz: 0.5 });
-  // 머리 · 투구
-  f.sphere(P.skin, 0.15, 0, 0.72, 0);
-  f.sphere(P.eye, 0.023, -0.055, 0.735, 0.138); f.sphere(P.eye, 0.023, 0.055, 0.735, 0.138);
-  f.dome(P.gold, 0.17, 0, 0.75, 0);
-  f.cyl(P.redD, 0.18, 0.18, 0.03, 0, 0.745, 0, { seg: 14 });
-  f.box(P.gold, 0.028, 0.1, 0.028, 0, 0.70, 0.15);
-  f.sphere(P.red, 0.04, 0, 0.93, -0.01); f.cone(P.red, 0.038, 0.15, 0, 0.93, -0.09, { rx: -0.9 });
-  return f;
-}
-
-/* ── 기물 빌더 레지스트리 ─────────────────────────────────────────────── */
-const FIG_BUILDERS = {
-  chess: {
-    w: { p: figChessWPawn, n: figChessWKnight, b: figChessWBishop, r: figChessWRook, q: figChessWQueen, k: figChessWKing },
-    b: { p: figChessBPawn, n: figChessBKnight, b: figChessBBishop, r: figChessBRook, q: figChessBQueen, k: figChessBKing }
-  },
-  janggi: {
-    c: { k: figJGKingC, r: figJGRookC, p: figJGCannonC, m: figJGHorseC, e: figJGElephantC, g: figJGGuardC, z: figJGSoldierC },
-    h: { k: figJGKingH, r: figJGRookH, p: figJGCannonH, m: figJGHorseH, e: figJGElephantH, g: figJGGuardH, z: figJGSoldierH }
-  }
+/* ── 받침대 — 진영별 금테/청옥/홍옥/자수정 컬러 링 + 보석 ─────────────── */
+const PED_TOP_Y = 0.100;          // 받침대 윗면 높이
+const STANDEE_BASE_Y = 0.112;     // 스탠드 그림 하단 기준점
+const STANDEE_SIZE = 0.90;        // 스탠드 평면 한 변(월드 단위)
+const PED_FACTION = {
+  chess_w:  { base: 0x3b2b1b, gold: 0xf3c75a, goldD: 0xa97a28, jade: 0x2f66d8, top: 0xe8dcc2, slot: 0xd9e2ee, gem: 0x7fb2ff }, // 인간·엘프: 금테 + 청옥(사파이어)
+  chess_b:  { base: 0x231d2b, gold: 0xd4a84c, goldD: 0x8a6526, jade: 0x7b3fc6, top: 0x4a4359, slot: 0xb4bccc, gem: 0xd07cff }, // 오크·다크엘프: 고금테 + 자수정
+  janggi_c: { base: 0x2c1b11, gold: 0xf2c455, goldD: 0xa67a26, jade: 0x2563d2, top: 0x1f3668, slot: 0xd3dcea, gem: 0x7fb2ff }, // 초나라: 금테 + 청옥
+  janggi_h: { base: 0x2c1b11, gold: 0xf2c455, goldD: 0xa67a26, jade: 0xc23a2b, top: 0x6e211b, slot: 0xe2d6c2, gem: 0xff8a72 }  // 한나라: 금테 + 홍옥
 };
-
-/* 장기 알 이름표(한자) 텍스처 — 기물 아래 원형 패찰 */
-const JCH = { c: { k: '楚', g: '士', r: '車', p: '包', m: '馬', e: '象', z: '卒' }, h: { k: '漢', g: '士', r: '車', p: '包', m: '馬', e: '象', z: '卒' } };
-const hanjaMatCache = {};
-function hanjaMat(t, side) {
-  const key = t + side;
-  if (hanjaMatCache[key]) return hanjaMatCache[key];
-  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
-  const g = cv.getContext('2d');
-  const col = side === 'c' ? '#1f3f9e' : '#a8231c';
-  const bg = g.createRadialGradient(56, 52, 8, 64, 64, 64);
-  bg.addColorStop(0, '#f3e3c2'); bg.addColorStop(0.8, '#d9bd8c'); bg.addColorStop(1, '#b28c58');
-  g.fillStyle = bg; g.beginPath(); g.arc(64, 64, 62, 0, 7); g.fill();
-  g.lineWidth = 6; g.strokeStyle = col; g.beginPath(); g.arc(64, 64, 55, 0, 7); g.stroke();
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = '900 68px "Noto Serif CJK KR","Noto Serif KR","Batang","Nanum Myeongjo",serif';
-  g.fillStyle = 'rgba(255,248,228,0.8)'; g.fillText(JCH[side][t], 63, 62);
-  g.fillStyle = 'rgba(50,25,10,0.5)'; g.fillText(JCH[side][t], 65, 66);
-  g.fillStyle = col; g.fillText(JCH[side][t], 64, 64);
-  const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.4 });
-  hanjaMatCache[key] = mat; return mat;
+const pedestalGeoCache = {};
+const pedestalMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.33, metalness: 0.5, envMapIntensity: 1.05 });
+const ringGeo = (R, r, tub, rad) => cachedGeo('pr' + f2(R) + '_' + f2(r) + '_' + tub + '_' + rad, () => new THREE.TorusGeometry(R, r, tub, rad));
+function pedestalGeo(faction) {
+  if (pedestalGeoCache[faction]) return pedestalGeoCache[faction];
+  const P = PED_FACTION[faction] || PED_FACTION.chess_w, f = new Fig();
+  // 1) 호두나무·흑단 받침 원반
+  f.cyl(P.base, 0.300, 0.318, 0.050, 0, 0.025, 0, { seg: 32 });
+  f.cyl(P.goldD, 0.298, 0.306, 0.016, 0, 0.058, 0, { seg: 32 });
+  // 2) 진영 컬러 링(청옥/홍옥/자수정) + 두툼한 금테
+  f.cyl(P.jade, 0.272, 0.288, 0.038, 0, 0.070, 0, { seg: 32 });
+  f.put(ringGeo(0.290, 0.021, 8, 40), P.gold, 0, 0.079, 0, { rx: Math.PI / 2 });
+  f.put(ringGeo(0.258, 0.0085, 6, 32), P.gold, 0, 0.098, 0, { rx: Math.PI / 2 });
+  // 3) 윗면 판
+  f.cyl(P.top, 0.252, 0.252, 0.012, 0, 0.093, 0, { seg: 32 });
+  // 4) 아크릴 끼움 홈(앞뒤) + 장식 띠
+  f.box(P.goldD, 0.33, 0.007, 0.062, 0, 0.0985, 0);
+  f.box(P.slot, 0.30, 0.020, 0.050, 0, 0.1065, 0);
+  // 5) 앞·뒤 진영 보석(2P 시점 회전에서도 보이게 양쪽)
+  for (const sz of [1, -1]) {
+    f.put(ringGeo(0.036, 0.010, 6, 16), P.gold, 0, 0.079, sz * 0.296, {});
+    f.sphere(P.gem, 0.030, 0, 0.079, sz * 0.300, { sz: 0.55 });
+  }
+  const geo = mergeFig(f.p);
+  pedestalGeoCache[faction] = geo;
+  return geo;
 }
 
-function pieceGeoSet(game, t, side) {
-  const key = game + ':' + t + ':' + side;
-  if (pieceMeshCache[key]) return pieceMeshCache[key];
-  const f = FIG_BUILDERS[game][side][t]();
-  const main = mergeFig(f.p);
-  const glow = f.g.length ? mergeFig(f.g) : null;
-  pieceMeshCache[key] = { main, glow };
-  return pieceMeshCache[key];
+/* 받침대는 진영별 InstancedMesh로 묶어 그린다 — 기물 32개가 있어도 드로우콜 4회 */
+const PED_CAP = 20;
+const pedInst = {};
+const _pedM = new THREE.Matrix4(), _pedI = new THREE.Quaternion(), _pedS = new THREE.Vector3();
+function ensurePedInstances() {
+  for (const [faction, root] of [['chess_w', chessRoot], ['chess_b', chessRoot], ['janggi_c', janggiRoot], ['janggi_h', janggiRoot]]) {
+    if (pedInst[faction]) continue;
+    const im = new THREE.InstancedMesh(pedestalGeo(faction), pedestalMat, PED_CAP);
+    try { im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); } catch (e) {}
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.count = 0;
+    im.name = 'pedestals:' + faction; im.userData.n = 0;
+    root.add(im); pedInst[faction] = im;
+  }
 }
-const hanjaPlateGeo = new THREE.CircleGeometry(0.225, 24);
-hanjaPlateGeo.rotateX(-Math.PI / 2);
+function updatePedestals() {
+  ensurePedInstances();
+  for (const f in pedInst) pedInst[f].userData.n = 0;
+  for (const root of [pieceRootChess, pieceRootJanggi]) {
+    for (const ch of root.children) {
+      const im = pedInst[ch.userData.faction]; if (!im) continue;
+      const i = im.userData.n++;
+      if (i < PED_CAP) {
+        _pedM.compose(ch.position, _pedI, ch.scale);
+        im.setMatrixAt(i, _pedM);
+      }
+    }
+  }
+  for (const f in pedInst) {
+    const im = pedInst[f]; im.count = Math.min(im.userData.n, PED_CAP);
+    im.instanceMatrix.needsUpdate = true;
+  }
+}
 
+/* ── 스탠드 평면 + 그림자 실루엣 ─────────────────────────────────────── */
+const standeeGeo = new THREE.PlaneGeometry(STANDEE_SIZE, STANDEE_SIZE);
+const pieceDepthCache = {};
+function pieceDepthMaterial(tex) {
+  return new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.35, side: THREE.DoubleSide });
+}
 function makePieceObj(game, t, side) {
-  const set = pieceGeoSet(game, t, side);
+  const key = pieceKey(game, t, side);
   const grp = new THREE.Group();
-  const main = new THREE.Mesh(set.main, pieceMat);
-  main.castShadow = true; main.receiveShadow = true;
-  grp.add(main);
-  if (set.glow) { const gm = new THREE.Mesh(set.glow, glowMat); grp.add(gm); }
+  grp.name = 'piece:' + key;
+  // 아크릴 스탠드(빌보드) — 승인 일러스트 색을 그대로 살리려 조명 영향 없는 기본 재질
+  let mat = pieceMatCache[key];
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ map: pieceTexCache[key] || null, transparent: false, alphaTest: 0.08, toneMapped: false, side: THREE.FrontSide });
+    mat.shadowSide = THREE.DoubleSide;
+    pieceMatCache[key] = mat;
+  }
+  const face = new THREE.Mesh(standeeGeo, mat);
+  face.position.y = STANDEE_BASE_Y + STANDEE_SIZE / 2;
+  face.castShadow = true; face.receiveShadow = false;
+  const tex = pieceTexCache[key];
+  if (tex) face.customDepthMaterial = pieceDepthMaterial(tex);
+  else {
+    face.visible = false;
+    ensurePieceTex(key, (tx) => {
+      if (!tx) return;
+      mat.map = tx; mat.needsUpdate = true;
+      face.customDepthMaterial = pieceDepthMaterial(tx);
+      face.visible = true;
+    });
+  }
+  grp.add(face);
+  // 장기 — 받침대 윗면의 한자 패찰(앞·뒤 양면을 한 텍스처에 그린다)
   if (game === 'janggi') {
-    const pl = new THREE.Mesh(hanjaPlateGeo, hanjaMat(t, side));
-    pl.position.y = 0.094; pl.receiveShadow = false;
+    const pl = new THREE.Mesh(hanjaTopGeo, hanjaTopMat(t, side));
+    pl.position.y = PED_TOP_Y + 0.001; pl.receiveShadow = false; pl.renderOrder = 2;
     grp.add(pl);
   }
-  grp.userData = { isPiece: true, t, side };
+  grp.userData = { isPiece: true, t, side, key, faction: game + '_' + side, face };
   return grp;
 }
+
+/* 장기 알 이름표(한자) 패찰 텍스처 — 받침대 윗면 앞·뒤 두 메달리온 */
+const JCH = { c: { k: '楚', g: '士', r: '車', p: '包', m: '馬', e: '象', z: '卒' }, h: { k: '漢', g: '士', r: '車', p: '包', m: '馬', e: '象', z: '兵' } };
+const hanjaMatCache = {};
+function hanjaTopMat(t, side) {
+  const key = t + side;
+  if (hanjaMatCache[key]) return hanjaMatCache[key];
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  const col = side === 'c' ? '#1f3f9e' : '#a8231c';
+  const r = 55;              // 메달리온 반지름(px) ≈ 세계 0.108
+  const drawMedal = (cx, cy, rot) => {
+    g.save(); g.translate(cx, cy); g.rotate(rot);
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.clip();
+    const bg = g.createRadialGradient(-8, -10, 4, 0, 0, r);
+    bg.addColorStop(0, '#fbf0d6'); bg.addColorStop(0.75, '#e2c896'); bg.addColorStop(1, '#b68e58');
+    g.fillStyle = bg; g.fillRect(-r, -r, r * 2, r * 2);
+    g.lineWidth = 6; g.strokeStyle = col; g.beginPath(); g.arc(0, 0, r - 5, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 2; g.strokeStyle = 'rgba(120,80,30,0.55)'; g.beginPath(); g.arc(0, 0, r - 1.5, 0, Math.PI * 2); g.stroke();
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '900 66px "Noto Serif CJK KR","Noto Serif KR","Batang","Nanum Myeongjo",serif';
+    g.fillStyle = 'rgba(255,248,228,0.75)'; g.fillText(JCH[side][t], -1.5, -2);
+    g.fillStyle = 'rgba(50,25,10,0.45)'; g.fillText(JCH[side][t], 2, 2.5);
+    g.fillStyle = col; g.fillText(JCH[side][t], 0, 0);
+    g.restore();
+  };
+  // 받침대 윗면 반지름 0.252 ↔ 128px, 메달리온 중심은 z=±0.135 (캔버스 y=128∓68)
+  drawMedal(128, 196, 0);        // +Z(가까운 쪽) — 정방향 시점에서 읽힘
+  drawMedal(128, 60, Math.PI);   // -Z(먼 쪽) — 180° 회전 시점에서 읽힘
+  const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+  hanjaMatCache[key] = mat; return mat;
+}
+const hanjaTopGeo = new THREE.CircleGeometry(0.252, 48);
+hanjaTopGeo.rotateX(-Math.PI / 2);
+
+preloadPieceAssets();
 
 /* ════════════════════════════════════════════════════════════════════════
    5. 판(보드) — 깨끗한 목재/석재 텍스처 + 프레임
@@ -3642,7 +2846,7 @@ let tweenList = [];
 let renderRunning = false, rafId = 0, lastFrameT = 0;
 function later(fn, ms) { const t = setTimeout(() => { const i = G.timers.indexOf(t); if (i >= 0) G.timers.splice(i, 1); fn(); }, ms); G.timers.push(t); return t; }
 function clearLater() { for (const t of G.timers) clearTimeout(t); G.timers.length = 0; }
-function renderNow() { try { renderer.render(scene, cam); } catch (e) {} }
+function renderNow() { try { billboardPieces(); renderer.render(scene, cam); } catch (e) {} }
 function tween(dur, upd, done) { tweenList.push({ t: 0, dur, upd, done }); }
 function updateTweens(dt) {
   for (let i = tweenList.length - 1; i >= 0; i--) {
@@ -3655,6 +2859,7 @@ function frame(now) {
   if (!renderRunning) return;
   const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameT) / 1000)); lastFrameT = now;
   updateTweens(dt);
+  billboardPieces();
   renderer.render(scene, cam);
   rafId = requestAnimationFrame(frame);
 }
@@ -3687,10 +2892,21 @@ function setupScene(game) {
   ovLast(null); ovSelected(null); ovClearDots(); ovHint(null);
   OV.sel.position.y = 0.035;
 }
+/* 아크릴 스탠드 빌보드 — 어느 시점(2P 180° 회전 포함)에서도 카메라 정면을 향한다 */
+function faceCamera(obj) {
+  const dx = cam.position.x - obj.position.x, dz = cam.position.z - obj.position.z;
+  if (dx * dx + dz * dz > 1e-6) obj.rotation.y = Math.atan2(dx, dz);
+}
+function billboardPieces() {
+  for (const root of [pieceRootChess, pieceRootJanggi]) {
+    for (const ch of root.children) faceCamera(ch);
+  }
+  updatePedestals();
+}
 function placePieceObj(game, t, side, r, c) {
   const B = BOARD[game], grp = makePieceObj(game, t, side);
   grp.position.set(B.xOf(c), 0, B.zOf(r));
-  grp.rotation.y = (G.flipped && game === G.game) ? Math.PI : 0;
+  faceCamera(grp);
   grp.userData.r = r; grp.userData.c = c;
   B.pieceRoot.add(grp);
   GRID[game][r][c] = grp;
@@ -3708,8 +2924,8 @@ function rebuildView() {
   for (const p of A.piecesFromState(G.st)) placePieceObj(game, p.t, p.side, p.r, p.c);
 }
 function setPieceFacing() {
-  const pr = CUR.pieceRoot, ry = G.flipped ? Math.PI : 0;
-  for (const ch of pr.children) ch.rotation.y = ry;
+  // 2P 시점 회전 뒤에도 모든 스탠드가 새 카메라 방향을 바라보게 한다(뒤집힘 방지)
+  billboardPieces();
 }
 function layoutFit() { fitCamera(); renderNow(); }
 
@@ -4428,14 +3644,29 @@ window.__shBoardBattleV2 = {
   },
   get view() { return { az: view.az, pol: view.pol, rad: view.rad, flip: view.flip }; },
   get fit() { return fitStats; },
+  get assets() { return { total: pieceAssets.total, loaded: pieceAssets.loaded, failed: pieceAssets.failed, ready: piecesReady(), textures: Object.keys(pieceTexCache).length }; },
+  preloadPieces() { preloadPieceAssets(); return piecesReady(); },
   setCam(az, pol, rad, tx, ty, tz) { view.az = az; view.pol = pol; view.rad = rad; if (tx != null) view.target.set(tx, ty == null ? 0.2 : ty, tz == null ? 0 : tz); applyCam(); renderNow(); return { az: view.az, pol: view.pol, rad: view.rad }; },
   focusCell(r, c, dist) { const B = CUR; view.az = 0.5; view.pol = 1.05; view.rad = dist || 4.2; view.target.set(B.xOf(c), 0.75, B.zOf(r)); applyCam(); renderNow(); return { x: B.xOf(c), z: B.zOf(r) }; },
+  pieceFacing() {
+    const out = [];
+    for (const root of [pieceRootChess, pieceRootJanggi]) for (const ch of root.children) {
+      if (!ch.userData || ch.userData.isPiece !== true) continue;
+      const face = ch.userData.face;
+      const fx = Math.sin(ch.rotation.y), fz = Math.cos(ch.rotation.y); // 스탠드 정면 벡터
+      const dx = cam.position.x - ch.position.x, dz = cam.position.z - ch.position.z;
+      const d = Math.hypot(dx, dz) || 1;
+      out.push({ key: ch.userData.key, root: root === pieceRootChess ? 'chess' : 'janggi', rootVisible: !!root.parent.visible, dot: +((fx * dx + fz * dz) / d).toFixed(3), visible: !!(face && face.visible) });
+    }
+    return out;
+  },
   geoInfo() {
     const out = [];
-    for (const k in pieceMeshCache) {
-      const g = pieceMeshCache[k].main; g.computeBoundingBox(); const b = g.boundingBox;
-      out.push({ key: k, min: [+b.min.x.toFixed(2), +b.min.y.toFixed(2), +b.min.z.toFixed(2)], max: [+b.max.x.toFixed(2), +b.max.y.toFixed(2), +b.max.z.toFixed(2)], tris: g.attributes.position.count / 3 });
+    for (const k in pedestalGeoCache) {
+      const g = pedestalGeoCache[k]; g.computeBoundingBox(); const b = g.boundingBox;
+      out.push({ key: 'pedestal:' + k, min: [+b.min.x.toFixed(2), +b.min.y.toFixed(2), +b.min.z.toFixed(2)], max: [+b.max.x.toFixed(2), +b.max.y.toFixed(2), +b.max.z.toFixed(2)], tris: g.attributes.position.count / 3 });
     }
+    out.push({ key: 'standee', size: STANDEE_SIZE, baseY: STANDEE_BASE_Y, textures: Object.keys(pieceTexCache).length });
     return out;
   }
 };

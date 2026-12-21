@@ -5,7 +5,15 @@
    - 설치 즉시 skipWaiting + clients.claim. */
 'use strict';
 
-const CACHE_NAME = 'sh-board-battle-v2-2';
+const CACHE_NAME = 'sh-board-battle-v2-3';
+const PIECE_ASSETS = [
+  // 체스 12종 (백: 인간·엘프 / 흑: 오크·다크엘프)
+  'chess_w_p', 'chess_w_n', 'chess_w_b', 'chess_w_r', 'chess_w_q', 'chess_w_k',
+  'chess_b_p', 'chess_b_n', 'chess_b_b', 'chess_b_r', 'chess_b_q', 'chess_b_k',
+  // 장기 14종 (초: 항우 / 한: 유방)
+  'janggi_c_k', 'janggi_c_r', 'janggi_c_p', 'janggi_c_m', 'janggi_c_e', 'janggi_c_g', 'janggi_c_z',
+  'janggi_h_k', 'janggi_h_r', 'janggi_h_p', 'janggi_h_m', 'janggi_h_e', 'janggi_h_g', 'janggi_h_z'
+].map((k) => './assets/pieces/' + k + '.webp');
 const PRECACHE = [
   './',
   './index.html',
@@ -15,7 +23,7 @@ const PRECACHE = [
   './icon-512.png',
   './apple-touch-icon.png',
   './three.min.js'
-];
+].concat(PIECE_ASSETS);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
