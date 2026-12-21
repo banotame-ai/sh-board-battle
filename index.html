@@ -2897,6 +2897,10 @@ JG_EM[6] = [[0, -1], [1, -2], [2, -3]]; JG_EM[7] = [[0, -1], [-1, -2], [-2, -3]]
 const jgIn = (r, c) => r >= 0 && r < 10 && c >= 0 && c < 9;
 const jgInPal = (r, c) => c >= 3 && c <= 5 && ((r >= 0 && r <= 2) || (r >= 7 && r <= 9));
 const jgOwnPal = (side, r, c) => c >= 3 && c <= 5 && (side > 0 ? (r >= 0 && r <= 2) : (r >= 7 && r <= 9));
+// 상(象)은 강(楚河漢界, 4행과 5행 사이)을 건너지 않는다 — 초(+)는 0~4행, 한(−)은 5~9행 안에서만.
+const JG_ELEPHANT_STAYS_HOME = true;
+const jgOwnHalf = (side, r) => side > 0 ? r <= 4 : r >= 5;
+const jgElephantOk = (side, r) => !JG_ELEPHANT_STAYS_HOME || jgOwnHalf(side, r);
 const JG_DIAG = {};
 (function () {
   const add = (r1, c1, r2, c2) => { const k = r1 * 9 + c1; (JG_DIAG[k] = JG_DIAG[k] || []).push(r2 * 9 + c2); };
@@ -2989,8 +2993,8 @@ function jgAttacked(b, r, c, by) {
     const br = sr + leg[0], bc = sc + leg[1];
     if (jgIn(br, bc) && b[br * 9 + bc] === 0) return true;
   }
-  // 상 — 역방향
-  for (let i = 0; i < 8; i++) {
+  // 상 — 역방향 (상은 강을 넘지 못하므로 공격자 진영 안의 칸만 공격)
+  if (jgElephantOk(by, r)) for (let i = 0; i < 8; i++) {
     const b1 = JG_EM[i][0], b2 = JG_EM[i][1], tgt = JG_EM[i][2];
     const sr = r - tgt[0], sc = c - tgt[1];
     if (!jgIn(sr, sc)) continue;
@@ -3068,7 +3072,7 @@ function jgGen(st) {
       for (let i = 0; i < 8; i++) {
         const a = JG_EM[i][0], bb = JG_EM[i][1], tg = JG_EM[i][2];
         const r1 = r + a[0], c1 = c + a[1], r2 = r + bb[0], c2 = c + bb[1], r3 = r + tg[0], c3 = c + tg[1];
-        if (jgIn(r3, c3) && jgIn(r1, c1) && jgIn(r2, c2) && b[r1 * 9 + c1] === 0 && b[r2 * 9 + c2] === 0) push(r3, c3);
+        if (jgIn(r3, c3) && jgElephantOk(side, r3) && jgIn(r1, c1) && jgIn(r2, c2) && b[r1 * 9 + c1] === 0 && b[r2 * 9 + c2] === 0) push(r3, c3);
       }
     } else if (t === 7) {
       const d = side > 0 ? 1 : -1;
@@ -3324,10 +3328,10 @@ const JG_LESSONS = [
   {
     id: 'jg-w0-03', w: 0, title: '상(象)은 밭 전 자 점프', sub: '상 이동', type: 'quiz',
     pos: { turn: 'c', p: [['c', 'e', 0, 2], ['c', 'k', 1, 4], ['h', 'k', 8, 4], ['h', 'z', 6, 4]] },
-    ask: '상(象)을 <b>밭 전(田) 자</b> 모양으로 점프시켜 (3,4)에 보내 보세요!',
-    ok: '맞아요! 상은 두 칸 앞으로 간 뒤 대각선으로 뛰어요. 길이 막혀 있으면 못 가요!',
-    no: '상은 앞으로 두 칸, 대각선으로 두 칸! (3,4)로 뛰어 보세요.',
-    hints: ['상(0,2)에서 아래로 세 칸, 오른쪽으로 두 칸! (3,4)예요.', [0, 2, 3, 4]],
+    ask: '상(象)을 <b>밭 전(田) 자</b> 모양으로 점프시켜 (3,4)에 보내 보세요! (상은 강을 건너지 않아요)',
+    ok: '맞아요! 상은 한 칸 앞으로 간 뒤 대각선으로 두 칸 뛰어요. 길이 막혀 있으면 못 가요! 그리고 <b>상은 강을 건너지 않아요</b> — 우리 진영 안에서만 움직여요.',
+    no: '상은 앞으로 한 칸, 대각선으로 두 칸! (3,4)로 뛰어 보세요. 상은 강을 건너지 않아요.',
+    hints: ['상(0,2)에서 아래로 세 칸, 오른쪽으로 두 칸! (3,4)예요. 상은 강을 건너지 않아요.', [0, 2, 3, 4]],
     steps: [{ moves: [[0, 2, 3, 4]] }]
   },
   {
@@ -4414,6 +4418,8 @@ window.__shBoardBattleV2 = {
     const b = document.querySelector(`#lChoice .btn[data-opt="${i}"]`); if (b) { b.click(); return true; } return false;
   },
   verifyLessons,
+  // 장기 규칙 엔진 핸들 (자동 점검용: 상 강 건너기 금지 등 규칙 전수 검증)
+  janggiEngine: { jgNewState, jgClone, jgGen, jgLegal, jgMake, jgUnmake, jgAttacked, jgMoveCells, jgFindBest, jgOwnHalf, jgElephantOk },
   metrics() {
     const inf = renderer.info;
     return {
