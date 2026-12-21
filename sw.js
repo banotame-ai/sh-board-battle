@@ -5,7 +5,7 @@
    - 설치 즉시 skipWaiting + clients.claim. */
 'use strict';
 
-const CACHE_NAME = 'sh-board-battle-v2-1';
+const CACHE_NAME = 'sh-board-battle-v2-2';
 const PRECACHE = [
   './',
   './index.html',
