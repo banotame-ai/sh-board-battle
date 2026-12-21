@@ -9,7 +9,7 @@
     2) origin/main 의 TASK.md 최신 커밋 해시를 확인
     3) 로컬 .claude-done-hash 와 다르면 새 발주서로 인식
     4) git checkout -B "claude/task-<짧은해시>" origin/main  (main 에는 절대 push 안 함)
-    5) claude -p "..." --allowedTools "Bash,Read,Edit,Write,Glob,Grep" 실행
+    5) claude -p "..." --model <모델> --allowedTools "Bash,Read,Edit,Write,Glob,Grep" 실행
     6) 새 커밋이 생겼으면 git push -u origin "claude/task-<짧은해시>"
        성공하면 .claude-done-hash 갱신
     7) 모든 기록은 C:\pickle-junior\worker.log 에 날짜/시각과 함께 남김
@@ -26,6 +26,9 @@
 .PARAMETER Owner
   GitHub 소유자. 기본값 banotame-ai (로그 URL 표시용)
 
+.PARAMETER Model
+  claude -p 에 넘길 모델(--model 값). 기본값 opus. 빈 문자열이면 --model 을 넘기지 않고 CLI 기본 모델을 사용한다.
+
 .PARAMETER Once
   한 번만 훑고 종료한다 (확인/테스트용).
 
@@ -38,6 +41,7 @@ param(
     [int]$IntervalSeconds = 60,
     [double]$TimeoutMinutes = 60,
     [string]$Owner = 'banotame-ai',
+    [string]$Model = 'opus',
     [switch]$Once
 )
 
@@ -222,6 +226,9 @@ function Invoke-ClaudeTask {
     $outFile = Join-Path $script:LogsDir ("{0}-{1}-{2}.log" -f $RepoName, $ShortSha, $stamp)
 
     $argLine = '-p "' + $script:Prompt + '" --allowedTools "' + $script:AllowedTools + '" --permission-mode acceptEdits'
+    if (-not [string]::IsNullOrWhiteSpace($Model)) {
+        $argLine += ' --model "' + $Model.Trim() + '"'
+    }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $lowerExe = $ClaudeExe.ToLower()
@@ -465,7 +472,9 @@ function Invoke-RepoTick {
     [void](Set-RepoState -Key "$RepoName|auth" -State 'ok')
 
     # 9) Claude Code 실행
-    Write-Log "[$RepoName] Claude Code 작업 시작 ($branch, 최대 ${TimeoutMinutes}분)..."
+    $modelLabel = 'CLI 기본값'
+    if (-not [string]::IsNullOrWhiteSpace($Model)) { $modelLabel = $Model.Trim() }
+    Write-Log "[$RepoName] Claude Code 작업 시작 ($branch, 모델: $modelLabel, 최대 ${TimeoutMinutes}분)..."
     $run = Invoke-ClaudeTask -RepoPath $RepoPath -RepoName $RepoName -ClaudeExe $claude -Branch $branch -ShortSha $shortSha
 
     if ($run.TimedOut) {
@@ -537,7 +546,9 @@ function Start-Worker {
         return
     }
 
-    Write-Log "자동워커 시작 - 감시 폴더: $Root / 간격: ${IntervalSeconds}초 / 1회 제한 시간: ${TimeoutMinutes}분 / PID: $PID" 'OK'
+    $modelLabel = 'CLI 기본값'
+    if (-not [string]::IsNullOrWhiteSpace($Model)) { $modelLabel = $Model.Trim() }
+    Write-Log "자동워커 시작 - 감시 폴더: $Root / 간격: ${IntervalSeconds}초 / 1회 제한 시간: ${TimeoutMinutes}분 / 모델: $modelLabel / PID: $PID" 'OK'
     Write-Log '안전장치: main 브랜치에는 절대 push하지 않습니다. 작업 결과는 claude/task-<해시> 브랜치로만 올라갑니다.'
 
     try {
