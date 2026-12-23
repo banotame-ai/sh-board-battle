@@ -239,6 +239,13 @@ button.chip:active{transform:scale(.97)}
   #lAsk{font-size:16px}
   #lessonPanel{padding:12px 16px 13px}
 }
+
+/* ───────── 📲 앱 설치 버튼·안내 모달 ───────── */
+#pwaInstallBtn{flex:none}
+.pwa-steps{margin:0;padding-left:20px;font-size:13.5px;font-weight:700;color:#d8e3f1;line-height:1.8}
+.pwa-steps b{color:#ffe3a4}
+.pwa-close{width:100%;margin-top:14px;min-height:46px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(180deg,#ffd98a,#e0a541);color:#2a1c04;font-weight:900;font-size:15px;cursor:pointer}
+@media (max-width:430px){ .pwa-lbl{display:none} }
 </style>
 </head>
 <body>
@@ -252,6 +259,7 @@ button.chip:active{transform:scale(.97)}
     <span class="chip" title="코인">🪙 <b id="hCoins">0</b></span>
     <span class="chip" title="승리">🏆 <b id="hWins">0</b></span>
     <button class="chip" id="hSound" type="button" aria-pressed="true">🔊<span class="sndlbl"> 소리</span></button>
+    <button class="chip" id="pwaInstallBtn" type="button" hidden aria-label="앱 설치">📲<span class="pwa-lbl" id="pwaInstallLbl"> 설치 방법</span></button>
   </div>
   <div class="wrap">
     <section class="hero" aria-label="영웅 보드대전 v2">
@@ -391,6 +399,27 @@ button.chip:active{transform:scale(.97)}
       <button class="btn ghost" type="button" id="rAgain">다시 하기</button>
       <button class="btn ghost" type="button" id="rList">목록으로</button>
     </div>
+  </div>
+</div>
+
+<!-- 📲 앱 설치 안내 모달 -->
+<div id="pwaInstallGuide" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="홈 화면에 앱 설치하기">
+    <h2>📲 홈 화면에 앱 설치하기</h2>
+    <p class="lead">홈 화면에 설치하면 앱처럼 전체 화면으로 열려요!</p>
+    <div class="lab">삼성 인터넷 브라우저</div>
+    <ol class="pwa-steps">
+      <li>오른쪽 아래 <b>≡ 메뉴</b>를 눌러요.</li>
+      <li><b>현재 페이지 추가</b>를 눌러요.</li>
+      <li><b>홈 화면</b>을 골라 <b>추가</b>하면 끝!</li>
+    </ol>
+    <div class="lab">크롬(Chrome) 브라우저</div>
+    <ol class="pwa-steps">
+      <li>주소창 오른쪽 <b>⋮ 메뉴</b>를 눌러요.</li>
+      <li><b>앱 설치</b>(또는 <b>홈 화면에 추가</b>)를 눌러요.</li>
+      <li><b>설치</b>를 누르면 앱처럼 열려요!</li>
+    </ol>
+    <button class="pwa-close" type="button" data-pwa-close>알겠어요</button>
   </div>
 </div>
 
@@ -3697,6 +3726,65 @@ try {
     if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
   }
 } catch (e) {}
+})();
+
+/* ───────── 📲 PWA: 앱 설치 버튼 (크롬 원탭 설치 · 삼성 인터넷은 안내 모달) ───────── */
+(function () {
+  var btn = document.getElementById('pwaInstallBtn');
+  var guide = document.getElementById('pwaInstallGuide');
+  var lbl = document.getElementById('pwaInstallLbl');
+  if (!btn) return;
+  var deferred = null;
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function canInstallHere() {
+    if (isStandalone()) return false;
+    try { if (window.top !== window.self) return false; } catch (e) { return false; } /* 피클 미니앱 등 프레임 안 */
+    if (location.protocol !== 'https:' && location.protocol !== 'http:') return false; /* pickle:// 등 */
+    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return true;
+    return /(^|\.)github\.io$/.test(location.hostname); /* GitHub Pages에 배포된 주소에서만 */
+  }
+  function refresh() {
+    if (!canInstallHere()) { btn.hidden = true; if (guide) guide.hidden = true; return; }
+    if (lbl) lbl.textContent = deferred ? ' 앱 설치' : ' 설치 방법';
+    btn.hidden = false;
+  }
+  function openGuide() { if (guide) guide.hidden = false; }
+  function closeGuide() { if (guide) guide.hidden = true; }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferred = e;
+    refresh();
+  });
+  window.addEventListener('appinstalled', function () {
+    deferred = null;
+    btn.hidden = true;
+    if (guide) guide.hidden = true;
+  });
+  btn.addEventListener('click', function () {
+    if (deferred) {
+      var ev = deferred; deferred = null;
+      try {
+        ev.prompt();
+        if (ev.userChoice && ev.userChoice.then) {
+          ev.userChoice.then(function (c) { if (c && c.outcome === 'accepted') btn.hidden = true; else refresh(); });
+        } else { btn.hidden = true; }
+      } catch (err) { openGuide(); }
+      refresh();
+    } else {
+      openGuide();
+    }
+  });
+  if (guide) {
+    guide.addEventListener('click', function (e) { if (e.target === guide) closeGuide(); });
+    var closers = guide.querySelectorAll('[data-pwa-close]');
+    for (var i = 0; i < closers.length; i++) closers[i].addEventListener('click', closeGuide);
+  }
+  if (window.matchMedia) {
+    try { window.matchMedia('(display-mode: standalone)').addEventListener('change', refresh); } catch (e) {}
+  }
+  refresh();
 })();
 
 </script>
