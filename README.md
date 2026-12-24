@@ -19,7 +19,7 @@
 - `assets/pieces/*.webp` — 기물 스탠드 26종 (384×384 투명 WebP, 화이트 아크릴 테두리·광택 포함)
 - `three.min.js` — three.js r128 (오프라인 캐시)
 - `manifest.webmanifest` — PWA 매니페스트 (상대 경로 `./`)
-- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-6`, 기물 26종 프리캐시)
+- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-7`, 기물 26종 프리캐시)
 - `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `lobby-hero.jpg`
 
 ## 업데이트 방법
