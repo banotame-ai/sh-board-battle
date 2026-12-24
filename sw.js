@@ -5,7 +5,7 @@
    - 설치 즉시 skipWaiting + clients.claim. */
 'use strict';
 
-const CACHE_NAME = 'sh-board-battle-v2-5';
+const CACHE_NAME = 'sh-board-battle-v2-6';
 const PIECE_ASSETS = [
   // 체스 12종 (백: 인간·엘프 / 흑: 오크·다크엘프)
   'chess_w_p', 'chess_w_n', 'chess_w_b', 'chess_w_r', 'chess_w_q', 'chess_w_k',

@@ -12,13 +12,14 @@
 - **📚 단계별 배우기** — 체스 6월드 27수업 / 장기 6월드 27수업 (설명·문제·기보 따라두기, 별 3개·첫 클리어 코인 +10)
 - **🤖 CPU 대전 3단계** — 🐣 쉬움(1수+무작위) / ⚔️ 보통(2~3수) / 👑 어려움(반복심화 4~5수, 시간상한) + 진영 선택
 - **👥 2인 대전** — 한 기기 번갈아 대전, `↺ 시점 돌리기`(180° 카메라 회전), 무르기·힌트, 이어하기 저장
+- **🎪 아케이드 로비** — 실제 아크릴 스탠드 기물 14종이 진영별로 마주 보는 2.5D 무대 카드(전구·VS 엠블럼·bob 애니메이션), 갤럭시 탭 가로 한 화면
 
 ## 파일
 - `index.html` — 단일 HTML 앱 (three.js r128 로컬 로드, 보드·패찰 텍스처는 절차적 생성)
 - `assets/pieces/*.webp` — 기물 스탠드 26종 (384×384 투명 WebP, 화이트 아크릴 테두리·광택 포함)
 - `three.min.js` — three.js r128 (오프라인 캐시)
 - `manifest.webmanifest` — PWA 매니페스트 (상대 경로 `./`)
-- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-3`, 기물 26종 프리캐시)
+- `sw.js` — 서비스워커 (HTML network-first, 자산 stale-while-revalidate, 캐시 `sh-board-battle-v2-6`, 기물 26종 프리캐시)
 - `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `lobby-hero.jpg`
 
 ## 업데이트 방법
