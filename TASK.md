@@ -1,70 +1,71 @@
 # TASK.md — 현재 발주서
 
 발주자: 한 실장(Pickle) · 검수: 한 실장
-대상 저장소: `banotame-ai/sh-board-battle` (main 기준 `1b8d92d`)
-작업 브랜치: 자동워커가 만든 `claude/task-<TASK.md 커밋 해시 7자리>` — **main checkout/merge/push 금지**(CLAUDE.md §2). 로컬 커밋까지만.
+대상 저장소: `banotame-ai/sh-board-battle` (루트 `index.html` 단일 파일 앱, GitHub Pages 배포)
+배포: https://banotame-ai.github.io/sh-board-battle/
+이전 발주: `TASK-002-done.md` (TASK 002 — 로비 2.5D 아크릴 스탠드 기물 개편, 완료·머지됨) · `TASK-prev-v2.md` (TASK 001)
+기준 커밋: `2d2265d` (2026-12-24 `main` · `sw.js` 104줄, 라이브 `sw.js`와 동일)
 
 ---
 
-## TASK 002 — 로비(첫 화면) 2.5D 아크릴 스탠드 기물 전면 개편
+## TASK 003 — 서비스워커 오프라인 완전 강화: 밝은 HTML 안내 카드 + 개별 프리캐시 + `ignoreSearch` 통일 + 3초 타임아웃 + `redirected` 래핑
 
 ### 왜
-- 보스가 2026-12-23 밤 앱 첫 화면을 보고 **"보드 대전이라고 해서 만들어진 게 딱히 첫 화면이 체스랑 아니면 장기를 고르는 화면이 그렇게 막 예쁘지가 않다"**고 지적했다.
-- 지금 로비(`index.html` 255~315행, TASK 작성 시점 기준)의 카드 아트는 **동그란 원형 배지에 ♞·♞, 楚·VS·漢 글자만** 놓은 임시 그림이다. 반면 저장소에는 2026-12-23 커밋 `4caa054`에서 승인된 **2.5D 일러스트 아크릴 스탠드 기물 26종**이 이미 들어 있고, 게임 화면은 이 기물로 멋지게 돌아간다. **로비만 이 자산을 쓰지 않고 있다.**
-- 6세 아들이 첫 화면을 보고 "이거 해 볼래!" 하고 누르고 싶어야 한다. 로비를 실제 기물 일러스트 중심의 밝은 보드게임 아케이드 화면으로 **전면 개편**한다.
+- 2026-12-24 라이브 실측(`work/offline-audit/REPORT.md`): 이 앱은 S1(첫 방문 뒤 오프라인)·S2(`?test=1`+오프라인)·S3a는 통과하지만, **캐시를 전부 비우면(S3b) 503 `text/plain` 한 줄(흰 바탕 왼쪽 위 검은 글씨: “오프라인 상태예요. 인터넷에 연결한 뒤 다시 열어 주세요.”)** 만 뜬다 — 앱 안내라기보다 오류 메시지다.
+- 함께 손볼 약점: 프리캐시 `cache.addAll` 일괄 의존(파일 1개 실패 시 설치 전체 실패), `caches.match`에 `ignoreSearch` 미적용(HTML 폴백·자산 모두), HTML 요청 타임아웃 없음(느린 와이파이에서 흰 화면이 오래 남음), 폴백 응답의 `redirected` 래핑 없음(`/sh-board-battle` → `/sh-board-battle/` 같은 이동에서 redirected 응답을 내비게이션에 돌려주면 거부될 수 있음).
+- **게임 로직·로비·기물 자산·저장 데이터는 100% 그대로.** 이번에 바뀌는 동작은 `sw.js` 하나다.
 
-### 저장소에 실제 존재하는 기물 이미지 (직접 확인함 · 이 경로 밖의 이미지 경로를 지어내지 말 것)
-전부 `assets/pieces/<키>.webp`, **384×384 RGBA 투명 WebP**, 화이트 아크릴 다이컷 테두리·광택 베이크 포함, 합계 26종(1.2MB). 상대 경로 `./assets/pieces/<키>.webp`로 쓴다.
+### 기준 상태 (현행 `sw.js` — 이 상태에서 시작)
+- `const CACHE_NAME = 'sh-board-battle-v2-6';`
+- `PIECE_ASSETS` 26종(`./assets/pieces/<키>.webp`) + `PRECACHE` 8개(`./`, **`./index.html`**, `./manifest.webmanifest`, `./lobby-hero.jpg`, `./icon-192.png`, `./icon-512.png`, `./apple-touch-icon.png`, `./three.min.js`) = **34항목**.
+- `install`: `cache.addAll(PRECACHE)` → `self.skipWaiting()`. `activate`: 옛 캐시 삭제 + `clients.claim()`.
+- `isHTMLRequest`: `request.mode==='navigate'` 또는 `destination==='document'` 또는 경로가 `/`·`/index.html`·`.html`로 끝남.
+- HTML: network-first — `fetch(request, {cache:'no-store'})` → 캐시 가능하면 `cache.put(request, copy)`; 실패 시 `caches.match(request)` → `caches.match('./index.html')` → `caches.match('./')` → **`new Response('오프라인 상태예요. 인터넷에 연결한 뒤 다시 열어 주세요.', {status:503, headers:{'Content-Type':'text/plain; charset=utf-8'}})`**.
+- 자산: stale-while-revalidate — `caches.match(request)`(ignoreSearch 없음) → 백그라운드 `fetch` + `cache.put(request, copy)`; 오프라인·실패 시 캐시 → 없으면 `new Response('', {status:504, statusText:'Offline'})`.
+- `index.html`의 `navigator.serviceWorker.register('./sw.js')`·`controllerchange` 리로드 처리는 이미 있음(그대로).
 
-| 게임 · 진영 | 파일 키 (`.webp` 생략) |
-|---|---|
-| 체스 · 백(⚪ 인간·엘프 연합) | `chess_w_p`(병사) `chess_w_n`(기사) `chess_w_b`(마법사) `chess_w_r`(성탑) `chess_w_q`(여왕) `chess_w_k`(왕) |
-| 체스 · 흑(⚫ 오크·다크엘프 군단) | `chess_b_p` `chess_b_n` `chess_b_b` `chess_b_r` `chess_b_q` `chess_b_k` |
-| 장기 · 초(🔵 초나라 항우) | `janggi_c_k`(대장군) `janggi_c_r`(전차) `janggi_c_p`(포) `janggi_c_m`(마) `janggi_c_e`(상) `janggi_c_g`(사) `janggi_c_z`(졸) |
-| 장기 · 한(🔴 한나라 유방) | `janggi_h_k` `janggi_h_r` `janggi_h_p` `janggi_h_m` `janggi_h_e` `janggi_h_g` `janggi_h_z` |
+### 무엇을 (5대 오프라인 강화 규칙 + 버전 범프 — 하나라도 빠지면 미완료)
 
-그 밖의 루트 이미지: `lobby-hero.jpg`(1344×756, 현재 히어로 배너 배경), `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`. **새 이미지 생성·외부 URL·CDN은 금지**(로컬 자산만).
+1. **`cache.addAll()` 제거 — 항목별 프리캐시**
+   - `install`에서 `PRECACHE` 항목을 **하나씩** `fetch(new Request(url, { cache: 'reload' }))`로 받아 응답이 `ok`일 때만 `cache.put(url, …)` 한다. `Promise.allSettled` 같은 개별 격리로 **파일 하나가 실패해도 나머지는 담기고 설치가 계속**되어야 한다.
+   - 성공 항목이 1개 이상이면 설치 계속 + `self.skipWaiting()`. 전부(0개) 실패했을 때만 throw(다음 방문에 다시 시도). `activate`의 옛 캐시 삭제 + `clients.claim()` 유지.
+   - `cache.addAll`을 코드에서 완전히 없앤다.
+2. **`redirected: true` 해제(clean Response 래핑) + `./index.html` 프리캐시 제외**
+   - `PRECACHE`에서 **`./index.html`을 뺀다**(폴더 URL `./`과 나머지 33항목 유지 → **33항목**).
+   - **clean 래핑 헬퍼**(예: `unredirect(response)`): `!response.redirected`면 그대로, `redirected === true`면 `response.blob()` → `new Response(body, { status, statusText, headers })`를 돌려준다.
+   - 적용 지점(전부): ① 프리캐시 `cache.put` 전 저장본 ② `fetch` 응답이 redirected일 때(예: `/sh-board-battle` → `/sh-board-battle/` 301, 또는 `/index.html` 경로) 내비게이션에 돌려주기 전 ③ 캐시에서 꺼낸 폴백 응답 ④ 캐시 hit가 redirected일 때. **캐시 안에 `redirected: true` 응답이 남지 않게** 한다.
+   - HTML 오프라인 폴백 순서: `caches.match(request, {ignoreSearch:true})` → `caches.match('./index.html', {ignoreSearch:true})` → `caches.match('./', {ignoreSearch:true})` → 각 결과 clean 래핑 → 모두 없으면 `offlinePage()`(아래 5).
+3. **모든 `caches.match`에 `{ ignoreSearch: true }` 통일**
+   - HTML 내비게이션·정적 자산(stale-while-revalidate의 캐시 조회·재조회)·모든 폴백(`request`·`./index.html`·`./`)에 `{ignoreSearch:true}`가 하나도 빠지지 않게 한다. `?test=1` 등 쿼리 파라미터가 붙어도 오프라인에서 앱이 열려야 한다(HTML 폴백뿐 아니라 자산 요청에도 적용).
+4. **내비게이션 3초 타임아웃 폴백 (느린·불안정 와이파이 대응)**
+   - `const HTML_TIMEOUT_MS = 3000;` + `AbortController` + `setTimeout(() => controller.abort(), HTML_TIMEOUT_MS)`.
+   - `fetch(request, { cache: 'no-store', signal: controller.signal })`가 3초 안에 성공하면 그 응답(redirected면 clean 래핑)을 주고, `isCacheable`이면 `cache.put(request, cleanCopy)`. 3초 초과 또는 실패면 `clearTimeout` + `controller.abort()` 후 위 **캐시 폴백**으로 넘어간다. 성공·실패 양쪽 모두 타이머를 정리한다.
+   - 온라인일 때는 지금처럼 network-first로 최신 `index.html`을 받는다(캐시 우선으로 바꾸지 말 것).
+5. **밝은 HTML 오프라인 안내 카드 — `text/plain` 전면 제거**
+   - 캐시가 완전히 비었을 때(S3b) 지금의 503 `text/plain` 한 줄 대신 **스타일드 HTML 카드**를 내비게이션(문서) 요청에만 응답한다. 조건: `Content-Type: text/html; charset=utf-8`, **`Cache-Control: no-store`**, status 200 권장(503도 가능 — 단 화면에 카드가 그대로 그려지고 콘솔 리소스 오류 0), **외부 요청 0건**(인라인 CSS만, 외부 웹폰트·이미지 URL 금지 — 이모지로 그림).
+   - 디자인: **앱 테마색**(남색 `#122033`~`#0f1a2c` 그라디언트 배경 + 금색 `#ffd98a`/`#e0a541` 포인트, 크림 `#f5eedd` 글씨 — 로비의 아크릴 스탠드·금빛 톤과 어울리게), 큰 이모지(♞ 또는 ⚔️), 제목 「오프라인 상태예요」, 안내 「인터넷에 연결한 뒤 다시 시도해 주세요」, **`🔄 다시 시도` 버튼**(`onclick="location.reload()"`, 금색 배경·어두운 글씨, 최소 44px·높이 56px 이상, 큰 글씨) — 폰 390×844·태블릿 1024×768·1280×800에서 가운데 정렬로 깔끔하게. 카드 패널을 밝은 크림색으로 해도 좋지만 앱 테마(금색·남색)를 반드시 쓴다.
+   - 자산 요청 실패는 지금처럼 504(빈 응답). 검은 `text/plain` 응답은 `sw.js` 어디에도 남기지 않는다.
+6. **캐시 버전 1단계 범프 + 문서 표기**
+   - `CACHE_NAME`을 `'sh-board-battle-v2-6'` → **`'sh-board-battle-v2-7'`** 로 올린다. `activate`가 옛 `sh-board-battle-v2-6`을 지우고 `clients.claim()`까지 하는지 확인한다.
+   - `README.md`의 캐시 표기(`sh-board-battle-v2-6` → `sh-board-battle-v2-7`)를 맞춘다. `index.html`·`assets/*`·`manifest.webmanifest`·`three.min.js`·`lobby-hero.jpg`·아이콘·`tools/*`·`CLAUDE.md`·`TASK-002-done.md`·`TASK-prev-v2.md`는 **한 글자도 변경 금지**.
+7. **유지 사항 (하나라도 빠지면 미완료 · 바꾸면 실패)**
+   - 기존 게임 기능 100%: 로비(`#cardChess`·`#cardJanggi`·기물 26종·`#pwaInstallBtn`·`beforeinstallprompt`·삼성 인터넷 안내 모달), 단계별 배우기, CPU 3단계, 2인 대전, 한국 장기 규칙(象 강 건너기·用자 행마), 사운드, `window.__shBoardBattleV2`.
+   - 저장: `shBoardBattle_v2`(옛 `shBoardBattle_v1` 마이그레이션) 키 이름·필드 의미·진도·코인·별·무승부 100% 유지(초기화 금지).
+   - 자산 stale-while-revalidate 유지(캐시로 바로 보여 주고 뒤에서 최신으로 교체), 오프라인에서 이미 캐시된 기물·`three.min.js`·아이콘 정상 로드.
+   - `index.html`의 SW 등록·업데이트(`controllerchange` 리로드) 코드는 그대로.
 
-### 무엇을
-1. **로비 아트 전면 교체 — 실제 기물 이미지로 역동적 구성**
-   - 두 게임 카드(`#cardChess`, `#cardJanggi`)의 원형 배지(`.emblem`)·글자 `VS`·`楚`/`漢` 단독 아트를 없애고, **위 표의 실제 아크릴 스탠드 `<img>`**로 꾸민다.
-   - **필수 사용 기물 8종**(아래 8장은 로비 화면에 반드시 보여야 한다):
-     - 체스 카드: `./assets/pieces/chess_w_k.webp`, `./assets/pieces/chess_w_n.webp`, `./assets/pieces/chess_b_k.webp`, `./assets/pieces/chess_b_q.webp`
-     - 장기 카드: `./assets/pieces/janggi_c_k.webp`, `./assets/pieces/janggi_c_r.webp`, `./assets/pieces/janggi_h_k.webp`, `./assets/pieces/janggi_h_r.webp`
-   - 여기에 각 카드 1~2종(예: `chess_w_q`, `chess_b_n`, `janggi_c_p`, `janggi_h_m`)을 더해 **총 8종 이상의 서로 다른 기물**을 쓴다. 히어로 배너에도 기물을 조합해 써도 좋다(권장).
-   - **역동적 배치**: 양 진영 기물이 서로 마주 보거나(좌우 대치) 대각선으로 겹쳐 선 구도, 크기 차이(대표 기물 크게 + 뒤쪽 작게), 살짝 기울임, 진영별 배경 발광(체스: 하늘빛 남색 + 금색 / 장기: 주홍·보랏빛 + 옥색), 바닥 그림자, **둥둥 떠다니는 bob 애니메이션**과 누르면 살짝 튀는 반응. `@media (prefers-reduced-motion: reduce)`에서는 애니메이션을 끈다.
-   - 장식 이미지는 `pointer-events:none`, `draggable="false"`, `alt=""`/`aria-hidden="true"`(또는 의미 있는 alt), `decoding="async"`. 버튼·제목 글자를 가리지 않게 배치한다.
-   - 필수 8종은 `<link rel="preload" as="image" type="image/webp" href="./assets/pieces/...">`로 미리 받는다.
-2. **6세 아들이 보기 좋은 밝은 보드게임 아케이드 톤**
-   - 기존의 어둡고 밋밋한 남색 일변도를 벗어나 **밝고 경쾌한 아케이드 감성**으로 바꾼다: 진영별 컬러 그라데이션, 전구·별·리본 장식, 큼직한 `VS` 엠블럼, 카드 제목 크게, 버튼 색을 더 선명하게, 로비 배경에 부드러운 빛무리/격자 패턴 등. 색 대비는 유지해 글자가 잘 읽혀야 한다.
-   - 카드 안 버튼 4개(`📚 단계별 배우기`, `🤖 CPU 대전`, `👥 2인 대전`, `▶ 이어하기`)는 **라벨·아이콘·`.btn` 계열 색(blue/green/ghost) 의미를 유지**하고, 터치 타겟 44px 이상.
-   - 타이틀·부제·진영 표시(인간·엘프 연합 vs 오크·다크엘프 / 초나라 항우 vs 한나라 유방)와 코인·승리·별 진행 바는 그대로 보여 준다.
-3. **반응형 — 갤럭시 탭 가로(1024×768) 한 화면, 폰 세로(390×844) 안 깨짐**
-   - **1024×768 가로**: 스크롤 없이 한 화면에 핵심 선택지가 균형 있게 들어온다. 즉 `#lobby.scrollHeight <= window.innerHeight`(허용 오차 1px)이고, 두 카드의 버튼 8개(`[data-act]`)가 전부 뷰포트 안(0 ≤ top, bottom ≤ 768)에 보인다. 짧은 높이(768px)에서는 히어로를 과감히 낮추고 카드 아트·간격을 조정해 맞춘다.
-   - **390×844 세로**: 가로 넘침 0(`document.documentElement.scrollWidth <= window.innerWidth`, `#lobby`의 `scrollWidth <= clientWidth`), 기물 이미지가 화면 밖으로 잘리지 않으며, 텍스트·버튼과 겹치지 않는다. 세로 스크롤은 허용하되 첫 화면에서 체스 카드가 보이게 한다.
-   - 1024×768·390×844 양쪽에서 **기물 이미지와 버튼/제목 사각형이 겹치지 않는다**(`getBoundingClientRect` 겹침 0건 + 스크린샷 눈 확인).
-   - 1280×800(CLAUDE.md 기본 검증 폭)에서도 깨지지 않아야 한다.
-4. **기존 기능 100% 보존 (로비 한정 개편 · 게임 로직 무변경)**
-   - 아래 로비 DOM id·구조를 유지한다(JS가 참조함): `#lobby`, `#hCoins`, `#hWins`, `#hSound`, `#pwaInstallBtn`, `#pwaInstallLbl`, `#pwaInstallGuide` 및 `[data-pwa-close]`, `#cardChess`, `#cardJanggi`, `#progChess`, `#barChess`, `#progJanggi`, `#barJanggi`, `#resumeChess`, `#resumeJanggi`, `#lobbyFoot`, `[data-act="learn|cpu|two|resume"][data-game="chess|janggi"]` 8개 버튼, `#heroImg`/히어로 섹션.
-   - `renderLobby()`·`setSound()`·`showScreen()`·월드/배우기·CPU 시트·2인 대전·결과 오버레이·게임 HUD는 동작 변경 없음. 로비 공통 CSS 변경이 다른 화면(`#worlds`, `#gameUI`, `.sheet`, `.overlay`, `.btn`)을 망가뜨리지 않게 한다(필요하면 로비 전용 선택자로 스코프).
-   - **한국 장기 규칙(象 강 건너기 허용·用자 행마), CPU 3단계, 2인 대전, 사운드, `localStorage` 키 `shBoardBattle_v2`/`shBoardBattle_v1` 마이그레이션, 진도·코인·별·무승부 저장, `window.__shBoardBattleV2` 핸들 전부 그대로.**
-   - **📲 앱 설치 버튼**(`beforeinstallprompt` 원탭 설치 + 삼성 인터넷 안내 모달, `1b8d92d`에서 추가)을 로비에서 그대로 보이게 두고 동작도 유지한다. (로컬 `localhost`에서 버튼이 보이고 클릭 시 안내 모달이 열리는지 확인)
-5. **sw.js 캐시 버전 갱신 · 자산 누락 0**
-   - `sw.js`의 `CACHE_NAME`을 `'sh-board-battle-v2-5'` → **`'sh-board-battle-v2-6'`**으로 올린다. `PRECACHE`의 기물 26종·`lobby-hero.jpg`·아이콘 목록은 그대로 유지하고, 새 자산 파일을 추가했다면 `PRECACHE`에 넣는다.
-   - `README.md`의 낡은 캐시 표기(`sh-board-battle-v2-3`)를 `sh-board-battle-v2-6`으로 맞춘다(로비 설명 한 줄 갱신은 자유, `TASK.md`·`TASK-prev-v2.md`·`CLAUDE.md`·`tools/`는 건드리지 않는다).
-   - 로비에서 참조하는 모든 이미지 경로가 실제 존재해 HTTP 200이고, `<img>` `complete && naturalWidth > 0`이 전부 참이어야 한다(깨진 이미지 0).
-6. **결과 보고 (`REPORT.md` 갱신, CLAUDE.md v2 규칙대로)**
-   - `REPORT.md`: 요약 3~5줄 / TASK 002 번호 항목별 대응표 / 검증 표(실제 수치) / 변경 파일·커밋 해시 / 스크린샷 경로 / 미확인·한계 / 한 실장이 할 일. `PROPOSALS.md`도 갱신.
-   - 커밋 메시지 예: `TASK 002: 로비 2.5D 아크릴 스탠드 기물 전면 개편`. 스크린샷·임시 파일은 저장소에 커밋하지 않는다.
+### 검증 (필수 — CLAUDE.md §5 절차, REPORT.md에 실측값)
+- [ ] **정적 확인**: `node --check sw.js`(또는 구문 오류 0), `cache.addAll` 문자열 0건, `caches.match(` 호출 전부에 `ignoreSearch: true`, `HTML_TIMEOUT_MS = 3000`, `Cache-Control`·`no-store`·`다시 시도`·`location.reload()` 존재, `CACHE_NAME === 'sh-board-battle-v2-7'`, `PRECACHE` 33개(`./index.html` 없음, 기물 26종·`three.min.js`·`./` 포함).
+- [ ] **Playwright 오프라인 실측** — 시나리오마다 새 브라우저 컨텍스트, `context.set_offline(True)`, 로컬 서버의 하위 경로(`/sh-board-battle/`) 기준, **폰 390×844**와 **태블릿 1024×768(+1280×800)**:
+  - [ ] **S1**: 온라인 1회 방문 → SW `ready`/`active`/`controller`·`sh-board-battle-v2-7` 캐시 생성 확인 → 페이지 닫고 오프라인 → 새 페이지 루트 URL: **200 `text/html`**, 로비 정상(`#cardChess`·`#cardJanggi` 보임), 기물 이미지 13장 이상 `naturalWidth>0`, `console.error`·`pageerror` 0. **캐시 전 항목 `response.redirected === false`** 확인(SW 내부 캐시 순회).
+  - [ ] **S2**: 같은 설치 상태에서 오프라인 + `?test=1` → 로비 정상(200 `text/html`), 자산(three.min.js·기물)도 정상 로드.
+  - [ ] **3초 타임아웃**: HTML 내비게이션 응답을 3초 넘게 지연(CDP `Network.emulateNetworkConditions` 지연 또는 테스트 서버의 지연 응답 모드) → **약 3초 안에 캐시된 로비 HTML로 폴백**해 화면이 뜨는지, 실제 경과 시간(ms)을 기록. 온라인 복귀 후 network-first로 서버의 최신 HTML(예: 끝에 주석 마커를 넣은 응답)이 반영되는지 확인.
+  - [ ] **S3a(참고)**: 캐시에 `index.html` 이름 항목은 이제 없지만, 캐시에서 `./` 항목만 남기고 지워도 `./index.html` 폴백 없이 동작하는지 — 또는 캐시에서 루트 항목을 지우고 `./index.html`만 남겼을 때도 열리는지 확인.
+  - [ ] **S3b**: 캐시 전체 삭제 후 오프라인 루트 → **`text/html; charset=utf-8` HTML 카드**, `Cache-Control: no-store`, 「오프라인 상태예요」, `🔄 다시 시도` 버튼(높이 ≥44px·`onclick`에 `location.reload()`), **외부 요청 0건**, `text/plain` 아님 — 폰·태블릿 스크린샷.
+  - [ ] **경로 회귀**: 온라인에서 `/sh-board-battle`(슬래시 없음 → 301)과 `/sh-board-battle/index.html`로 열어도 정상 로비(redirected 래핑 확인).
+  - [ ] **기존 기능 회귀**: 로비 1024×768 한 화면(`#lobby.scrollHeight <= innerHeight`, `[data-act]` 8버튼 뷰포트 안, 기물 8종 이상 `naturalWidth===384`, 겹침 0), 390×844 가로 넘침 0; `📚 단계별 배우기`·`🤖 CPU 대전` 진입 스모크; `shBoardBattle_v2` 저장 JSON 미리 심고 새로고침 후 진도·코인·별 유지; `window.__shBoardBattleV2.verifyLessons()` 오류 0; `tools/test-task001.py`(실행 가능하면) 통과. 오프라인에서 이미 캐시된 기물·`three.min.js`로 게임 화면이 열리는지 1회 확인.
+- [ ] **보고**: `REPORT.md`를 **TASK 003 보고로 새로 작성**(1 요약 / 2 TASK 003 요청 대응표 / 3 검증 표 — 실제 수치·응답 시간·캐시 항목 수 / 4 변경 파일·커밋 해시 / 5 스크린샷 경로 / 6 미확인·한계 / 7 한 실장이 할 일). `PROPOSALS.md` 갱신. 스크린샷·테스트 스크립트는 저장소 밖에 두고 커밋하지 않는다.
 
-### 검증 (필수 — 모두 통과할 때까지 스스로 찾아 고친다)
-- [ ] **문법·엔진**: JS 구문 오류 0, `window.__shBoardBattleV2.verifyLessons()` 오류 0.
-- [ ] **1024×768 로비**: `#lobby` 세로 스크롤 0, `[data-act]` 8버튼 모두 뷰포트 안, 기물 이미지 ≥8종 `naturalWidth===384`, 겹침 0. `console.error` 0 · `pageerror` 0 · 실패 요청 0.
-- [ ] **390×844 로비**: 가로 넘침 0, 버튼 높이 ≥44px, 기물 이미지 화면 밖 잘림 0, 겹침 0. `console.error` 0 · `pageerror` 0 · 실패 요청 0.
-- [ ] **1280×800 로비**: 깨짐·겹침 0, `console.error` 0.
-- [ ] **스크린샷**(저장소 밖 경로, REPORT.md에 경로 기록): 1024×768 로비 / 390×844 로비 / 게임 진입 스모크(체스 또는 장기 CPU 대전 1장면) — 직접 눈으로 확인.
-- [ ] **로비 동작 스모크**: ① `📚 단계별 배우기`(체스)→월드 화면 진입→로비 복귀, ② `🤖 CPU 대전`(장기)→시트 열림→`⚔️ 대전 시작!`→`screen==='game'`, ③ `👥 2인 대전` 진입, ④ 소리 토글, ⑤ `shBoardBattle_v2` 저장 JSON 미리 심고 새로고침 후 코인·별·이어하기 버튼 상태 유지, ⑥ `#pwaInstallBtn` 표시·클릭 시 `#pwaInstallGuide` 열림/닫힘.
-- [ ] **PWA**: 하위 경로 `/sh-board-battle/` 로컬 서버에서 SW 등록·`sh-board-battle-v2-6` 캐시 생성·이전 캐시 삭제·오프라인 새로고침 성공.
-
-### 보고 형식
-`REPORT.md`에 위 검증 표를 **실제 측정값**(scrollHeight/innerHeight, 버튼 rect, 이미지 로드 수, 콘솔 에러 수, 커밋 해시)으로 채운다. 확인하지 못한 항목은 "미확인"과 이유를 적는다. push는 자동워커가 하므로 직접 하지 않는다. 이전 발주서(TASK 001)는 `TASK-prev-v2.md`로 보존했다.
+### Git · 보고
+- 작업 브랜치 `claude/task-<TASK.md 커밋 해시 7자리>`에서만 커밋한다. **`main` push/merge 금지**(한 실장 검수 후 머지·배포).
+- 커밋 메시지 `TASK 003: 서비스워커 오프라인 완전 강화 (sh-board-battle-v2-7)`. 변경 파일·커밋 해시·검증 표·스크린샷 경로·미확인 사항을 `REPORT.md`에 적는다.
