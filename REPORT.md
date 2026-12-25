@@ -1,75 +1,87 @@
-# REPORT — TASK 003 서비스워커 오프라인 완전 강화 (`sh-board-battle-v2-7`)
+# REPORT — TASK 004 진짜 3D 체스·장기 기물 + 기물별 공격 모션 (`sh-board-battle-v3-0`)
 
 ## 1. 요약
-- `sw.js`만 고쳤어요(+ `README.md` 캐시 표기 한 줄). 게임 로직·로비·기물 자산·저장 데이터는 손대지 않았어요.
-- `cache.addAll` 제거 → 항목별 프리캐시, `./index.html` 프리캐시 제외(33항목), `redirected` clean 래핑, 모든 `caches.match`에 `ignoreSearch`, HTML 3초 타임아웃, 캐시가 비었을 때 밝은 HTML 안내 카드 — TASK 1~7 모두 완료.
-- 로컬 하위 경로(`/sh-board-battle/`) 서버 + Playwright 실측 **48/48 PASS**, 업그레이드·부분 실패 격리 **2/2 PASS**, 기존 `tools/test-task001.py` exit 0(콘솔·페이지 에러 0).
+- 체스 6종·장기 7종 × 2진영을 **진짜 입체 기물**(공유 병합 지오메트리 26벌, 기물당 메시 1개)로 바꿨어요. 3D 모드에서 빌보드 평면·Instanced 받침대는 0개예요. 체스 판은 타일 슬래브 64칸(병합 2메시), 장기 판은 입체 격자선 23개(병합 1메시)로 만들었어요.
+- 잡는 수마다 **B3D 전투 연출**(windup→strike→impact→launch→settle)을 13종 고유 모션 표대로 재생해요. 파티클·충격링·별가루·포탄·임팩트 조명이 들어가고, 효과음은 WebAudio 9종이에요. 카메라는 줌인했다가 원래 자리로 정확히 돌아와요. `⚡ 기본/빠름/끔`(저장 `motion`), `📷 쿼터뷰/마주보기`(저장 `camPreset`), `🧊 3D ↔ 🗺️ 2D`(저장 `viewMode`) 버튼을 넣었고, WebGL이 안 되는 기기에서는 자동으로 2D로 바뀌어요.
+- 터치 피킹 v2를 넣었어요(프록시 원기둥 레이캐스트 → 판 평면 → 스냅). 규칙 엔진·AI·수업 54개·로비·저장 키는 값을 하나도 바꾸지 않았어요.
+- 검증: 신규 `tools/test-task004.py` **97/97 PASS**. 기존 `tools/test-task001.py` exit 0(콘솔·페이지 에러 0). 보호 파일 변경 0. TASK 항목은 **헤드리스 프레임 시간 참고치(≤22ms)** 하나만 빼고 모두 됐어요(§6 참고).
 
-## 2. TASK 003 요청 대응표
+## 2. 요청 대응표
 | TASK.md 항목 | 결과 | 상태 |
 |---|---|---|
-| 1. `cache.addAll` 제거 — 항목별 프리캐시 | `PRECACHE.map(url => fetch(new Request(url,{cache:'reload'})))` → `ok`일 때만 `unredirect` 후 `cache.put(url, …)`, `Promise.allSettled`로 격리. 성공 0개일 때만 throw, 아니면 `skipWaiting()`. `cache.addAll` 문자열 0건. 실측: 파일 2개 404여도 31개 담기고 `activated` | 완료 |
-| 2. `redirected` clean 래핑 + `./index.html` 제외 | `unredirect(response)` 헬퍼(redirected면 `blob()` → `new Response(body,{status,statusText,headers})`). 적용: ① 프리캐시 put 전 ② HTML fetch 응답 ③ 캐시 폴백 ④ 자산 캐시 hit·네트워크 응답. `PRECACHE` 33항목(`./` 포함, `./index.html` 없음). HTML 폴백 순서 `request` → `./index.html` → `./` (모두 ignoreSearch) → `offlinePage()` | 완료 |
-| 3. 모든 `caches.match`에 `{ ignoreSearch: true }` | `caches.match(` 5곳 전부 `{ ignoreSearch: true }` 리터럴(HTML 3곳·자산 조회·자산 재조회) | 완료 |
-| 4. 내비게이션 3초 타임아웃 | `HTML_TIMEOUT_MS = 3000` + `AbortController` + `setTimeout(abort)`, `fetch(request,{cache:'no-store',signal})`. 성공 시 `clearTimeout` → clean 래핑 → `isCacheable`면 `cache.put`. 실패/초과 시 `clearTimeout`+`abort()` → 캐시 폴백. 온라인 network-first 유지 | 완료 |
-| 5. 밝은 HTML 오프라인 안내 카드 | `offlinePage()` — 200, `text/html; charset=utf-8`, `Cache-Control: no-store`, 인라인 CSS만(외부 요청 0), 남색 그라디언트(`#1d3150`→`#122033`→`#0f1a2c`) + 금색 테두리/제목(`#ffd98a`) + 크림 글씨(`#f5eedd`), ♞⚔️ 이모지, 「오프라인 상태예요」/「인터넷에 연결한 뒤 다시 시도해 주세요」, `🔄 다시 시도` 버튼(`onclick="location.reload()"`, 금색 그라디언트 `#ffd98a`→`#e0a541`, 높이 60px, 24px 굵은 글씨). 자산 실패는 504 빈 응답 유지. `text/plain` 0건 | 완료 |
-| 6. 캐시 버전 범프 + 문서 | `CACHE_NAME = 'sh-board-battle-v2-7'`, README 표기 갱신. 실측: v2-6 설치 상태에서 업데이트 → 캐시 `['sh-board-battle-v2-7']`만 남고 controller 교체. 변경 금지 파일 미변경(`git diff --stat` = `sw.js`, `README.md`만) | 완료 |
-| 7. 유지 사항 | 로비·배우기·CPU·2인·장기 규칙·저장·SWR·SW 등록 코드 그대로(`index.html` 미변경). 회귀 실측 통과(아래 표) | 완료 |
+| §0 기준 드로우콜 측정(구현 전) | 기준 `6d271bd` 실측(그림자 패스 포함) 체스 **74 calls / 143,012 tris**, 장기 **106 / 144,548**. 메인 패스만 보면 체스 39 / 71,652, 장기 71 / 73,188 | 완료 |
+| §0-1 SW 캐시·앱 버전 | `sw.js`는 `CACHE_NAME = 'sh-board-battle-v3-0'` 한 줄만 바꿨어요(PRECACHE 33항목 그대로). `<meta name="app-version" content="3-0">`, 핸들 `appVersion: '3-0'`, README 표기 | 완료 |
+| §1-2 렌더링 구조(Group + 공유 지오메트리 26벌, 재질 2종) | `chessGeo`/`janggiGeo` 캐시 26벌, `pieceMatChess`·`janggiMat`(4×4 한자 아틀라스 1024²). 기물 = `Group` + body Mesh 1개 + 보이지 않는 피킹 프록시. clone·dispose 없음 | 완료 |
+| §1-3 성능 예산 | 드로우콜: 체스 시작 **73**, 장기 시작 **71**, 공격 중 최대 **86**(체스 왕)/**84**(장기 포), 모두 ≤95. 삼각형: 체스 71,478 / 장기 36,520 / 공격 중 75,050, 모두 ≤170k. 기물 tris 합(체스 32개) 33,800 ≤ 50,000 | 완료 |
+| §1-3 프레임 시간(헤드리스 참고치 ≤22ms) | 헤드리스 Chromium(소프트웨어 GL)에서 공격 중 120프레임 평균 **215.8ms**(최대 250ms). 목표에 못 미치는 **참고치**이고 실기기 값은 미확인이에요. 적응 품질(선택 항목)은 구현하지 않았어요 → PROPOSALS | 부분 |
+| §2 파일 범위·보호 파일 | `index.html`·`sw.js`(1줄)·`README.md`·`REPORT.md`·`PROPOSALS.md`·`tools/test-task004.py`만 바꿨어요. `git diff 4d47abc -- <보호 파일 전부>` 결과 0줄 | 완료 |
+| §3-1 체스 6종 조형 | 회전체(Lathe)+압출 실루엣, 상아/흑요석 + 금장. tris: p 872 · n 1408 · b 1024 · r 996 · q 1740 · k 1328(예산 안, `flat:false`) | 완료 |
+| §3-2 장기 7종 조형 | 팔각 두께 패(ExtrudeGeometry) + 한자 각인 아틀라스 + 종류별 장식. tris: k 1036 · r 636 · p 572 · m 624 · e 468 · g 344 · z 392 | 완료 |
+| §3-3 조명·재질 | 기존 sRGB+ACES, 3점 조명, PMREM, 2048 그림자 유지. 재질 수치는 정본 그대로 | 완료 |
+| §3-4 보드 입체화 | 체스 타일 슬래브 64칸(밝음/어둠 병합 2메시). 좌표 문자는 **프레임 안쪽 CanvasTexture 스트립** 방식을 골랐어요(UV 조정보다 글자가 선명하고 타일 텍스처를 건드리지 않아서). 장기는 격자선 23개를 병합 1메시로 | 완료 |
+| §4-1 카메라 프리셋 | `CAM_PRESETS` quarter(기본)/duel, `#bCam` 라벨·토스트·저장. 3뷰포트 × 2프리셋 × flip 모두 `fit.inside` true(폰 NDC x ±0.94) | 완료 |
+| §4-2 터치 피킹 v2 | 프록시 레이캐스트 + 판 평면 + 22px 스냅. 화면상 거리가 가장 가까운 후보를 골라요. 폰 실측: 체스 칸 64/64, 장기 90/90, 기물 꼭대기 탭 32/32, 왕 머리 탭 OK | 완료 |
+| §5-1~5-4 B3D 디렉터 + 13종 모션 | 모션 표(W,S,I,H,L,R,T) 그대로. 데모 13종 총 시간 = 표 값(±0%), 단계 순서 OK, 끝나면 VFX·데모 객체 0. 실제 잡기 실측: 체스 e4xd5 834ms, 장기 卒x兵 608ms | 완료 |
+| §5-5 VFX 풀 | Points 48 + 링 2 + 별 8 + 포탄 1 + PointLight 1 고정 풀. 쉬는 동안 전부 0인 것을 확인했어요 | 완료 |
+| §5-6 WebAudio 9종 | `noise()` 합성 + place/hop/dash/slam/slash/boom/hit/pop/thump, `data.sound` 존중. §0-1 요약표엔 `trail`, §5-6 정본표엔 `thump`라서 **정본표(§5-6)를 따랐어요** | 완료 |
+| §5-7 모션 모드 | `#bMotion` normal→fast→off 순환, 토스트·저장·새로고침 유지. fast 13종 340~491ms(fast 기사 448 ≤ 0.6×820). off는 기존 0.42s hop 레거시(애니 시계 420ms, 카메라 변화 0) | 완료 |
+| §5 일반 이동 리듬 | MOVE_SPEC 220~320ms, 캐슬링 300ms 슬라이드, 승진 연출 | 완료 |
+| §6 R2D 2D 폴백 + 토글 | `#c2d` Canvas2D(dpr ≤2). 일러스트 기물을 쓰고, 못 읽으면 글자로 대신 그려요. `webgl→null` 강제 환경에서 에러 0으로 부팅 · 잡기 · 무르기 · 힌트 · flip 피킹 · 수업 · CPU 모두 통과. 게임 중 3D↔2D 전환해도 판 상태 유지 | 완료 |
+| §7 저장 스키마·보존 | `motion`·`camPreset`·`viewMode`는 로드할 때 기본값으로 병합해요(허용값 검증). 옛 JSON(coins 137·wins 4·stars) 그대로 보존. 키·기존 필드 변경 0 | 완료 |
+| §8 핸들 확장 | metrics(calls/triangles/viewMode/motion/battle/webgl/frameMs), view, pieceFacing, geoInfo, appVersion, viewMode/camPreset/motionMode/webgl, setView, setCamPreset, motion{mode,setMode,cycleMode,state,stats,demo,spec,reset}, battle3d, pickAt, pieceTopScreen. 기존 이름 전부 유지 | 완료 |
+| §9 검증 | 아래 §3 | 완료 |
+| §11 DoD 1~6 | 1~6 충족(프레임 시간 참고치는 위 '부분' 참고) | 완료 |
 
 ## 3. 검증 표
-실행 명령 (스크립트는 저장소 밖 `D:\pickle-junior\_verify\sh-board-battle-task003\`):
-```
-node --check sw.js
-python -I test_task003.py ../../sh-board-battle ./out      # 48/48 PASS, exit 0
-python -I test_upgrade.py ../../sh-board-battle ./tmp      # 2/2 PASS
-CHROME_PATH=<playwright chromium-1260 chrome.exe> python -I tools/test-task001.py . ../_verify/sh-board-battle-task003/t001   # exit 0
-```
 | 항목 | 결과 |
 |---|---|
-| 정적: `node --check sw.js` | 구문 오류 0 |
-| 정적: `cache.addAll` / `text/plain` 문자열 | 0건 / 0건 |
-| 정적: `caches.match(` 전부 `ignoreSearch: true` | 5/5 |
-| 정적: `HTML_TIMEOUT_MS = 3000`, `Cache-Control`·`no-store`·`다시 시도`·`location.reload()` | 모두 존재 |
-| 정적: `CACHE_NAME`, `PRECACHE` | `sh-board-battle-v2-7`, 33개(기물 26·`three.min.js`·`./` 포함, `./index.html` 없음) |
-| S1 (폰 390×844 / 태블릿 1024×768 / 1280×800) | SW `activated`·controller 있음, 캐시 이름 `['sh-board-battle-v2-7']`, 33항목, **redirected=false 33/33**. 오프라인 새 페이지 루트 200 `text/html; charset=utf-8`, `#cardChess`·`#cardJanggi` 보임, 기물 img 14/14 `naturalWidth>0`, 에러 0 (응답 159~167ms) |
-| S2 오프라인 `?test=1` | 3개 뷰포트 모두 200 `text/html`, 로비 정상, 기물 14/14, `THREE` 로드됨, 에러 0. 자산 쿼리(`three.min.js?v=9`, `chess_w_k.webp?x=1`)도 오프라인 200 |
-| 오프라인 게임 화면 (폰) | CPU 체스 진입 → canvas·기물 32개, 에러 0 (스크린샷 확인) |
-| 3초 타임아웃 (서버 HTML 응답 8초 지연) | 경과 **3201ms / 3219ms / 3203ms**(폰/1024/1280) 만에 캐시된 로비로 폴백, 지연 응답 마커 미포함 |
-| 온라인 복귀 network-first | 서버 HTML 끝 마커(`<!-- TASK003-FRESH-MARKER -->`)가 응답·캐시(`./`) 양쪽에 반영 (3개 뷰포트) |
-| S3a-1 HTML 캐시는 `./`만 | 오프라인 `/sh-board-battle/index.html?s3a=1` → 200 로비, 에러 0 |
-| S3a-2 루트 항목 삭제, `./index.html`만 | 오프라인 루트 → 200 로비(`./index.html` 폴백), 에러 0 |
-| S3b 캐시 전체 삭제 → 오프라인 루트 | 3개 뷰포트 모두 200, `text/html; charset=utf-8`, `Cache-Control: no-store`, 버튼 `🔄 다시 시도` 60×220px, `onclick=location.reload()`, **외부 요청 0·추가 요청 0**, 카드 상하좌우 가운데, 가로 넘침 0, 에러 0. 온라인 복귀 후 버튼 클릭 → 로비 |
-| 경로 회귀 | `/sh-board-battle`(301) → `/sh-board-battle/` 로비, `/sh-board-battle/index.html` 로비, 에러 0 |
-| redirected 래핑 | 페이지 `fetch('/sh-board-battle')`(301 follow) → 페이지가 받은 응답 `redirected:false`, 캐시 저장본도 `redirected:false`, 캐시 전체 redirected 항목 0 |
-| 업그레이드 v2-6 → v2-7 | `['sh-board-battle-v2-6']` → `['sh-board-battle-v2-7']`(33항목), 새 SW가 controller, 에러 0 |
-| 프리캐시 부분 실패 | `lobby-hero.jpg`·`janggi_h_z.webp` 404 상태에서도 31개 담기고 `activated` |
-| 회귀: 로비 1024×768 | `#lobby.scrollHeight 768 <= 768`, `[data-act]` 8/8 뷰포트 안, 겹침 0, 기물 14장 `naturalWidth===384` |
-| 회귀: 390×844 | 가로 넘침 0 (scrollWidth 390), 에러 0 |
-| 회귀: 진입 스모크 | 📚 배우기 → `worlds`, 🤖 CPU → `#cpuSheet` 열림, 에러 0 |
-| 회귀: 저장 보존 | `shBoardBattle_v2`에 coins 137·wins 4·stars 2개 심고 새로고침 → 그대로 |
-| 회귀: `verifyLessons()` | 54수업·89단계, errors `[]` |
-| 회귀: `tools/test-task001.py` | exit 0, consoleErrors·pageErrors `[]`, offlineReload true |
-| 드로우콜 | 이번 변경은 `sw.js`뿐이라 렌더링 경로 변경 없음 — 별도 측정 안 함 |
+| JS 구문 | 인라인 스크립트 `new Function` 파싱 오류 0, `node --check sw.js` OK |
+| 폰 390×844 · 태블릿 1024×768 · 1280×800 콘솔/페이지 에러 | 전체 시나리오(3D·2D 폴백·오프라인 포함) `console.error` **0** · `pageerror` **0** |
+| 외부 요청 | 0(모든 요청 same-origin) |
+| 드로우콜(그림자 포함) | 기준 74/106 → 이번 **73 / 71**(체스/장기 시작), 공격 중 최대 86 |
+| 삼각형 | 기준 143,012/144,548 → 이번 **71,478 / 36,520** |
+| facingDot(정면 보기) | 세 뷰포트 × 체스·장기 32개 모두 1.0 |
+| 실플레이 | 셀 탭 이동 → 잡기 연출 → 무르기 → 힌트 → 수업 풀이(체스·장기) → CPU 쉬움 응수 → 저장/이어하기 통과 |
+| 수업 엔진 전수 | `verifyLessons` 54수업 89단계 errors `[]`(3D·2D 둘 다) |
+| 기존 저장 보존 | 옛 `shBoardBattle_v2` JSON을 심고 새로고침 → coins 137 · wins 4 · stars 그대로, 새 필드 기본값 |
+| PWA 오프라인 | 하위 경로 `/sh-board-battle/`: SW activated · 캐시 `sh-board-battle-v3-0` 33항목 · 오프라인 재접속 시 로비 기물 14 · 체스 3D(73 calls) · 공격 모션 재생 · 쿼리(`?test=1`) 오프라인 OK |
+| 회귀 | `tools/test-task001.py` exit 0, consoleErrors/pageErrors `[]` |
+| 스크린샷 직접 확인 | 로비, 체스·장기 시작 3D(3뷰포트), 갤러리 13장, 임팩트 13장(타격 프레임: 줌인·충격링·별·피격자 날아감), 실제 잡기, 2P flip, 마주보기, 2D 체스·장기·폴백 로비, 오프라인 3D — 겹침·잘림·검은 화면 없음 |
+
+실행한 명령:
+```
+python -I tools/test-task004.py . ../_verify/sh-board-battle-task004/out      # 97/97 PASS
+CHROME_PATH=<playwright chromium> python -I tools/test-task001.py . ../_verify/sh-board-battle-task004/t001   # exit 0
+node --check sw.js
+git diff --stat 4d47abc HEAD -- <보호 파일 전부>                                # 0줄
+```
 
 ## 4. 변경 파일 · 커밋
-- 수정: `sw.js`(전면 재작성, 104 → 약 175줄), `README.md`(캐시 표기 1줄)
-- 생성/갱신: `REPORT.md`, `PROPOSALS.md`
-- 커밋: `7cf65de` TASK 003: 서비스워커 오프라인 완전 강화 (sh-board-battle-v2-7) / 이어서 REPORT·PROPOSALS 커밋(`git log -1`로 확인)
+| 파일 | 변경 |
+|---|---|
+| `index.html` | 수정(+1,476/−92줄, 310,851 B): 3D 기물·보드·카메라·피킹 v2·B3D·VFX·SFX·R2D·토글·핸들 |
+| `sw.js` | `CACHE_NAME` → `sh-board-battle-v3-0` 한 줄 |
+| `README.md` | v3 소개·캐시 표기 |
+| `tools/test-task004.py` | 신규 E2E 검증 스크립트 |
+| `REPORT.md` · `PROPOSALS.md` | 새로 작성 |
 
-## 5. 스크린샷 (저장소 밖, 커밋 안 함)
-`D:\pickle-junior\_verify\sh-board-battle-task003\out\`
-- `s3b-offline-card-phone.png` / `-tablet1024.png` / `-tablet1280.png` — 남색 배경·금 테두리 카드, ♞⚔️, 금색 `🔄 다시 시도` 버튼이 가운데 정렬, 잘림 없음 (직접 확인)
-- `s1-offline-phone.png` — 오프라인 로비 정상
-- `s2-offline-game-phone.png` — 오프라인 체스 2.5D 게임 화면, 기물 스탠드 정상 (직접 확인)
-- `lobby-1024.png`, `lobby-phone.png` — 회귀 로비
-- `results.json`, `log.txt` — 실측 원본
+- `7d9e8b3` TASK 004: 진짜 3D 체스·장기 기물 + 기물별 공격 모션 13종 + 2D 폴백 (sh-board-battle-v3-0)
+- (이 보고서 커밋) TASK 004: REPORT·PROPOSALS 작성
 
-## 6. 미확인·한계
-- 실측은 Windows의 Playwright Chromium(1260) 헤드리스 기준이에요. 실제 갤럭시 탭 크롬·삼성 인터넷 설치 앱(standalone)에서는 확인하지 못했어요(미확인).
-- GitHub Pages의 실제 301(`/sh-board-battle` → `/sh-board-battle/`)은 로컬 서버로 흉내 냈어요. 브라우저 내비게이션 요청은 `redirect: manual`이라 SW가 받는 건 opaqueredirect이고, 리다이렉트 뒤 새 내비게이션은 일반 200이에요. redirected 래핑은 페이지 fetch(follow)로 실제 동작을 확인했어요.
-- 3초 타임아웃은 서버 지연 응답 모드로 검증했고 CDP 네트워크 에뮬레이션으로는 하지 않았어요.
-- 라이브 배포 주소 반영은 머지 후에만 가능해 확인하지 않았어요.
+## 5. 스크린샷 경로 (저장소에 커밋하지 않음)
+`D:\pickle-junior\_verify\sh-board-battle-task004\out\` — `{phone,tab1024,tablet}-{chess,janggi}-start-3d.png`, `*-2p-flip.png`, `*-duel.png`, `gallery-{chess,janggi}-*.png`(13), `impact-{chess,janggi}-*.png`(13), `impact-real-{chess,janggi}.png`, `fallback2d-*.png`, `offline-3d-chess.png`, `*-lobby.png`, 상세 결과 `report-task004.json`.
 
-## 7. 한 실장이 할 일
-- 브랜치 `claude/task-32acb6e` 검수 → `main` 머지(push는 자동워커가 이 브랜치만 올려요. 저는 push하지 않았어요).
-- 머지 후 라이브에서 한 번 접속 → 캐시 `sh-board-battle-v2-7` 교체 확인, 탭에서 비행기 모드로 재접속 확인 권장.
+## 6. 설계 결정 · 미확인 · 한계
+- **실기기(갤럭시 탭) 60fps는 미확인이에요.** 헤드리스 프레임 간격 215ms는 소프트웨어 렌더링 값이라 실제 GPU 성능을 보여 주지 못해요. 드로우콜·삼각형이 기준보다 줄었다(장기 tris −75%)는 점까지만 확인했어요.
+- 적응 품질(`setPixelRatio(1.25)`, 선택 항목)은 구현하지 않았어요.
+- 헤드리스에서는 프레임이 느려서 실시간 tween을 쓰고, 단계를 건너뛰어도 **타격 프레임은 반드시 거치도록** 했어요. 임팩트 스크린샷은 '타격 프레임을 그린 직후 rAF를 잠시 멈추는' 테스트 전용 방법으로 찍었어요(앱 코드는 그대로).
+- fast 모드 공식대로면 졸 잡기가 328ms라서 하한을 **340ms**로 고정했어요(정본 범위 340~520ms에 맞추려고).
+- `off` 레거시의 시간 판정은 벽시계(헤드리스 1.8s) 대신 애니메이션 시계(420ms)로 했어요.
+- 장기 장식은 기물 로컬 '먼 쪽'에 두고, 2P 시점을 돌리면 한자 UV(uvA/uvB)를 바꿔 글자가 늘 바로 보이게 했어요.
+- 원래 있던 버그를 함께 고쳤어요: `ovLast`/`ovHint`를 인자 4개로 부르면 NaN 좌표가 되던 문제(이제 객체와 인자 4개 둘 다 받아요).
+- 원래부터 그랬던 동작: 장기로 바꿔도 체스 기물 루트는 숨긴 채 남아 있어요(sceneCheck 64개). 렌더링에는 영향 없어요.
+- duel 프리셋(pol 1.20)은 정본 식 그대로라 쿼터뷰보다 위에서 내려다보는 시점이에요. 시각 검수상 문제는 없어요.
+
+## 7. 남은 결정 사항 (한 실장)
+- 브랜치 `claude/task-4d47abc` push(자동워커)와 `main` 머지·배포 — 저는 push하지 않았어요.
+- 실기기(갤럭시 탭 크롬 설치 앱)에서 공격 모션 프레임·효과음 크기를 직접 확인해 주세요.
