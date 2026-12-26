@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#122033">
-<meta name="app-version" content="3-0">
+<meta name="app-version" content="3-1">
 <title>⚔️ 영웅 보드대전 v2: 중세 체스 &amp; 초한대전 장기</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" href="./icon-192.png">
@@ -755,6 +755,7 @@ function gameStars(game) {
 function gameStarMax(game) { return lessonList(game).length * 3; }
 
 function renderLobby() {
+  { const lf = $('lobbyFoot'); if (lf && !/· v3\.1$/.test(lf.textContent)) lf.textContent = lf.textContent + ' · v3.1'; }
   $('hCoins').textContent = data.coins.toLocaleString('ko-KR');
   $('hWins').textContent = data.wins.toLocaleString('ko-KR');
   const sb = $('hSound');
@@ -1149,6 +1150,7 @@ const pieceKey = (game, t, side) => game + '_' + side + '_' + t;
 /* ── 스탠드 텍스처 사전 로드 ─────────────────────────────────────────── */
 const pieceTexCache = {}, pieceMatCache = {}, pieceWaiter = {};
 const pieceAssets = { total: PIECE_KEYS.length, loaded: 0, failed: 0 };
+const heroAssets = { built: 0, failed: 0, skipped: 0 };   // v3-1 영웅 스탠드 빌드 현황(skipped = WebGL 없음 → 2D)
 const pieceLoader = new THREE.TextureLoader();
 function ensurePieceTex(key, cb) {
   if (pieceTexCache[key]) { if (cb) cb(pieceTexCache[key]); return; }
@@ -1160,10 +1162,13 @@ function ensurePieceTex(key, cb) {
     tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
     pieceTexCache[key] = tex;
     pieceAssets.loaded++;
+    // v3-1: 텍스처 로드 직후 영웅 아크릴 스탠드(알파 실루엣 압출) 지오메트리를 1회 빌드
+    if (WEBGL_OK) { try { buildHero(key, tex); } catch (e) { heroAssets.failed++; } } else heroAssets.skipped++;
     const w = pieceWaiter[key] || []; pieceWaiter[key] = [];
     for (const fn of w) { try { fn(tex); } catch (e) {} }
   }, undefined, () => {
     pieceAssets.failed++;
+    if (WEBGL_OK) heroAssets.failed++; else heroAssets.skipped++;
     const w = pieceWaiter[key] || []; pieceWaiter[key] = [];
     for (const fn of w) { try { fn(null); } catch (e) {} }
   });
@@ -1342,7 +1347,8 @@ const JG3 = {
 const JT_ORDER = ['k', 'r', 'p', 'm', 'e', 'g', 'z'];
 const CH_DIM = { p: { h: 0.56, rb: 0.24, R: 0.30 }, n: { h: 0.88, rb: 0.26, R: 0.34 }, b: { h: 0.86, rb: 0.25, R: 0.30 }, r: { h: 0.74, rb: 0.27, R: 0.33 }, q: { h: 1.02, rb: 0.29, R: 0.36 }, k: { h: 1.12, rb: 0.30, R: 0.37 } };
 const JG_DIM = { k: { R: 0.36, th: 0.20, h: 0.42 }, r: { R: 0.34, th: 0.16, h: 0.24 }, p: { R: 0.34, th: 0.16, h: 0.30 }, m: { R: 0.34, th: 0.16, h: 0.34 }, e: { R: 0.35, th: 0.17, h: 0.30 }, g: { R: 0.33, th: 0.15, h: 0.26 }, z: { R: 0.31, th: 0.14, h: 0.22 } };
-const TRIS_BUDGET = { chess: { p: 900, n: 3400, b: 1800, r: 1700, q: 2800, k: 3000 }, janggi: { k: 1700, r: 1100, p: 1100, m: 1400, e: 1400, g: 1000, z: 900 } };
+/* v3-1 예산: 받침 + 영웅 스탠드 합계(키마다) — 체스 ≤ 4,100 · 장기 ≤ 3,400 tris */
+const TRIS_BUDGET = { chess: { p: 4100, n: 4100, b: 4100, r: 4100, q: 4100, k: 4100 }, janggi: { k: 3400, r: 3400, p: 3400, m: 3400, e: 3400, g: 3400, z: 3400 } };
 /* 기물 정면(로컬 +Z)이 상대 진영을 향하도록 하는 yaw — 백·한(아래쪽, +z)은 -z를, 흑·초(위쪽)는 +z를 본다 */
 const pieceYaw = (game, side) => (side === 'w' || side === 'h') ? Math.PI : 0;
 const sphLo = () => cachedGeo('sphLo', () => new THREE.SphereGeometry(1, 8, 5));
@@ -1448,19 +1454,28 @@ function janggiAtlas() {
   if (jgAtlasTex) return jgAtlasTex;
   const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S * 4;
   const g = cv.getContext('2d');
-  const font = '900 170px "Noto Serif CJK KR","Noto Serif KR","Batang","Nanum Myeongjo",serif';
+  // v3-1: 칸 0~13 = 받침 윗면 한자 메달리온(원판 UV → 칸 내접원 r 128px)
+  //  r 104~128 팀 링 · r 100~104 금선 · r 0~100 크림 원반 · 900 160px 명조 한자
+  const font = '900 160px "Noto Serif CJK KR","Noto Serif KR","Batang","Nanum Myeongjo",serif';
   ['c', 'h'].forEach((side, si) => JT_ORDER.forEach((t, ti) => {
     const i = si * 7 + ti, x = (i % 4) * S, y = ((i / 4) | 0) * S, C = JG3[side];
+    const team = side === 'c' ? '#3b7bff' : '#ff5a45', col = side === 'c' ? '#1f3f9e' : '#a8231c';
+    const cx = S / 2, cy = S / 2;
     g.save(); g.translate(x, y);
-    const bg = g.createRadialGradient(S * 0.42, S * 0.38, 10, S / 2, S / 2, S * 0.72);
-    bg.addColorStop(0, C.cssL); bg.addColorStop(0.6, C.css); bg.addColorStop(1, C.cssD);
-    g.fillStyle = bg; g.fillRect(0, 0, S, S);
-    g.lineWidth = 9; g.strokeStyle = '#f2c455'; g.beginPath(); g.arc(S / 2, S / 2, 104, 0, Math.PI * 2); g.stroke();
-    g.lineWidth = 2.5; g.strokeStyle = 'rgba(255,240,200,0.55)'; g.beginPath(); g.arc(S / 2, S / 2, 95, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = team; g.fillRect(0, 0, S, S);                        // 칸 바깥(밉맵 번짐 대비)도 팀색
+    const rg = g.createRadialGradient(cx - 30, cy - 34, 20, cx, cy, 128);
+    rg.addColorStop(0, side === 'c' ? '#6f9dff' : '#ff8a78'); rg.addColorStop(0.82, team); rg.addColorStop(1, side === 'c' ? '#1f4bb8' : '#b8301f');
+    g.fillStyle = rg; g.beginPath(); g.arc(cx, cy, 128, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#f2c455'; g.beginPath(); g.arc(cx, cy, 104, 0, Math.PI * 2); g.fill();
+    const bg = g.createRadialGradient(cx - 22, cy - 26, 6, cx, cy, 100);
+    bg.addColorStop(0, '#fbf0d6'); bg.addColorStop(0.75, '#e2c896'); bg.addColorStop(1, '#b68e58');
+    g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, 100, 0, Math.PI * 2); g.fill();
     g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const ch = JCH[side][t];
-    g.lineJoin = 'round'; g.lineWidth = 12; g.strokeStyle = 'rgba(25,10,4,0.92)'; g.strokeText(ch, S / 2, S / 2 + 6);
-    g.fillStyle = t === 'k' ? '#ffd968' : '#fff3d6'; g.fillText(ch, S / 2, S / 2 + 6);
+    const ch = JCH[side][t], ty = cy + 6;
+    g.lineJoin = 'round'; g.lineWidth = 12; g.strokeStyle = 'rgba(25,10,4,0.92)'; g.strokeText(ch, cx, ty);
+    g.fillStyle = 'rgba(255,248,228,0.75)'; g.fillText(ch, cx - 1.5, ty - 2);
+    g.fillStyle = 'rgba(50,25,10,0.45)'; g.fillText(ch, cx + 2, ty + 2.5);
+    g.fillStyle = col; g.fillText(ch, cx, ty);
     g.restore();
   }));
   // 칸 14: 옻칠 바탕(중성 밝은 결 — 정점 색으로 진영색이 입혀진다)
@@ -1598,17 +1613,370 @@ function janggiGeo(t, side) {
     return mergeJanggi(parts);
   });
 }
-/* 180° 시점(2P 시점 돌리기)에서도 한자가 바로 서 보이도록 장기 14벌의 UV를 바꿔 끼운다 */
+/* v3-1: 장기 한자는 받침 앞·뒤 메달리온 2개에 각각 바르게 그려지므로 180° 시점 UV 교체가 필요 없다(no-op, 호출부 호환용) */
 let jgGlyphFlipped = false;
-function setJanggiGlyphFlip(flip) {
-  flip = !!flip; if (flip === jgGlyphFlipped) return; jgGlyphFlipped = flip;
-  for (const side of ['c', 'h']) for (const t of JT_ORDER) {
-    const g = janggiGeo(t, side);
-    g.setAttribute('uv', flip ? g.userData.uvB : g.userData.uvA);
+function setJanggiGlyphFlip(flip) { jgGlyphFlipped = !!flip; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   3.6 영웅 아크릴 스탠드 + 입체 받침 (TASK 005 · v3-1)
+   - 받침 = 진짜 3D(lit): 체스 공통 받침(배지 메달리온) · 장기 팔각 받침(한자 메달리온) — 타입×진영 26벌 공유
+   - 영웅 = 승인 일러스트 webp 26장을 알파 실루엣대로 잘라 압출한 양면 아크릴 판(unlit) — 26벌 공유
+   - 둘 다 기물 Group의 자식 → 이동·공격 모션(pose)·회전이 그대로 따라온다
+   ════════════════════════════════════════════════════════════════════════ */
+const CH_T = ['p', 'n', 'b', 'r', 'q', 'k'];
+const HERO_W = { chess: { p: 0.84, n: 0.90, b: 0.90, r: 0.88, q: 0.92, k: 0.94 }, janggi: { k: 0.92, r: 0.90, p: 0.88, m: 0.88, e: 0.88, g: 0.84, z: 0.82 } };
+const HERO_EXT = { depth: 0.030, bevel: 0.008, thickness: 0.046, sink: 0.006 };
+const CH_PED = { topY: 0.34, discR: 0.29, slot: { len: 0.54, w: 0.056, h: 0.010 }, badge: { r: 0.126, cz: 0.158, y: 0.3415 } };
+const JG_BASE = { R: 0.40, th: 0.22, bevel: 0.018, topY: 0.22, medal: { r: 0.168, cz: 0.198, y: 0.2215 }, slot: { len: 0.54, w: 0.056, h: 0.010 } };
+const SLOT_LIFT = 0.0005;   // 홈 윗면을 무대 윗면보다 0.5mm 올려 같은 평면 z-파이팅 방지(장기 팔각 윗면과 정확히 겹침)
+const TEAM_RING = { chess: { w: 0x3F7BFF, b: 0xA45CFF }, janggi: { c: 0x3B7BFF, h: 0xFF5A45 } };
+const baseTopYOf = game => game === 'chess' ? CH_PED.topY : JG_BASE.topY;
+
+/* ── 실루엣 윤곽 추출(알파 ≥ 128) → 픽셀 테두리 고리 → RDP 단순화 ─────── */
+function rdpOpen(P, eps) {
+  const n = P.length; if (n < 3) return P.slice();
+  const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1;
+  const st = [[0, n - 1]], e2 = eps * eps;
+  while (st.length) {
+    const [a, b] = st.pop(); const ax = P[a][0], ay = P[a][1], bx = P[b][0], by = P[b][1];
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    let md = -1, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      let d;
+      if (l2 === 0) d = (P[i][0] - ax) ** 2 + (P[i][1] - ay) ** 2;
+      else { const c = (P[i][0] - ax) * dy - (P[i][1] - ay) * dx; d = c * c / l2; }
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > e2 && mi > 0) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
   }
+  const out = []; for (let i = 0; i < n; i++) if (keep[i]) out.push(P[i]);
+  return out;
 }
-function pieceGeo(game, t, side) { return game === 'chess' ? chessGeo(t, side) : janggiGeo(t, side); }
-function pieceHeight(game, t, side) { const g = pieceGeo(game, t, side); if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox.max.y; }
+function rdpClosed(P, eps) {
+  if (P.length < 4) return P.slice();
+  let far = 0, fd = -1;
+  for (let i = 1; i < P.length; i++) { const d = (P[i][0] - P[0][0]) ** 2 + (P[i][1] - P[0][1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  const a = rdpOpen(P.slice(0, far + 1), eps), b = rdpOpen(P.slice(far).concat([P[0]]), eps);
+  return a.slice(0, -1).concat(b.slice(0, -1));
+}
+/* 스탠드 삼각형 상한(키마다): 체스 1,000(16폰 × 2패스 — 체스 시작 장면 ≤ 165k tris 예산을 지키기 위함) · 장기 2,600 */
+const HERO_TRIS_CAP = { chess: 1000, janggi: 2600 };
+const heroTrisEst = (pts, holes) => 12 * pts + 4 * holes - 4;   // 캡 2×(n+2h−2) + 베벨·옆면 10n
+function traceSilhouette(img, trisCap) {
+  const N = 384, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.clearRect(0, 0, N, N); g.drawImage(img, 0, 0, N, N);
+  const d = g.getImageData(0, 0, N, N).data;               // 캔버스 오염 시 여기서 예외 → 폴백
+  const op = new Uint8Array(N * N); let minY = N, maxY = -1;
+  for (let i = 0; i < N * N; i++) if (d[i * 4 + 3] >= 128) { op[i] = 1; const y = (i / N) | 0; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  if (maxY < 0) throw new Error('empty alpha');
+  const O = (x, y) => x >= 0 && y >= 0 && x < N && y < N && op[y * N + x] === 1;
+  // 불투명 픽셀 테두리 간선(불투명이 진행 방향 오른쪽 — 화면 좌표 y 아래)
+  const V = N + 1, nxt = new Int32Array(V * V * 2).fill(-1);
+  const addE = (a, b) => { const k = a * 2; if (nxt[k] < 0) nxt[k] = b; else nxt[k + 1] = b; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!op[y * N + x]) continue;
+    if (!O(x, y - 1)) addE(y * V + x, y * V + x + 1);
+    if (!O(x + 1, y)) addE(y * V + x + 1, (y + 1) * V + x + 1);
+    if (!O(x, y + 1)) addE((y + 1) * V + x + 1, (y + 1) * V + x);
+    if (!O(x - 1, y)) addE((y + 1) * V + x, y * V + x);
+  }
+  const used = new Uint8Array(V * V * 2), loops = [];
+  for (let v = 0; v < V * V; v++) for (let s = 0; s < 2; s++) {
+    if (nxt[v * 2 + s] < 0 || used[v * 2 + s]) continue;
+    const pts = []; let cur = v, slot = s, pdx = 0, pdy = 0, area = 0, guard = 0;
+    while (guard++ < 400000) {
+      used[cur * 2 + slot] = 1;
+      const nb = nxt[cur * 2 + slot];
+      const cx = cur % V, cy = (cur / V) | 0, nx = nb % V, ny = (nb / V) | 0;
+      const dx = nx - cx, dy = ny - cy;
+      if (dx !== pdx || dy !== pdy) pts.push([cx, cy]);
+      area += cx * ny - nx * cy;
+      pdx = dx; pdy = dy; cur = nb;
+      // 다음 간선: 갈림(대각 접점)이면 왼쪽 회전 우선(8-연결로 한 덩어리 유지)
+      const e0 = nxt[cur * 2], e1 = nxt[cur * 2 + 1];
+      let ns = 0;
+      if (e1 >= 0) {
+        const lx = pdy, ly = -pdx;                      // 화면 좌표에서 왼쪽 회전 방향
+        const d1x = (e1 % V) - (cur % V), d1y = ((e1 / V) | 0) - ((cur / V) | 0);
+        ns = (d1x === lx && d1y === ly) ? 1 : 0;
+      }
+      if (used[cur * 2 + ns]) break;
+      slot = ns;
+    }
+    // 시작점이 꺾이는 점이 아닐 수 있어 첫 점의 중복 제거
+    if (pts.length > 2) loops.push({ pts, area: area / 2 });
+  }
+  loops.sort((a, b) => Math.abs(b.area) - Math.abs(a.area));
+  const outerRaw = loops[0].pts, holesRaw = loops.slice(1).filter(l => Math.abs(l.area) >= 16).map(l => l.pts);
+  let eps = 1.5, outer, holes;
+  for (let it = 0; it < 40; it++) {
+    outer = rdpClosed(outerRaw, eps);
+    holes = holesRaw.map(h => rdpClosed(h, eps)).filter(h => h.length >= 3);
+    const tot = outer.length + holes.reduce((a, h) => a + h.length, 0);
+    if (tot <= 180 && heroTrisEst(tot, holes.length) <= (trisCap || 2600)) break;
+    eps += 0.25;
+  }
+  // 아크릴 컷면용 흰 테두리 텍셀: 3×3 이웃이 모두 불투명 + 밝기 ≥ 235 + 가장자리(3px 안에 투명)
+  let edgeUV = null, best = -1, bu = 0.5, bv = 0.5;
+  for (let y = 1; y < N - 1 && !edgeUV; y++) for (let x = 1; x < N - 1; x++) {
+    const i = y * N + x; if (!op[i]) continue;
+    let all = true; for (let yy = -1; yy <= 1 && all; yy++) for (let xx = -1; xx <= 1; xx++) if (!op[i + yy * N + xx]) { all = false; break; }
+    if (!all) continue;
+    const br = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    if (br > best) { best = br; bu = (x + 0.5) / N; bv = 1 - (y + 0.5) / N; }
+    if (br < 235) continue;
+    let edge = false;
+    for (let yy = -3; yy <= 3 && !edge; yy++) for (let xx = -3; xx <= 3; xx++) if (!O(x + xx, y + yy)) { edge = true; break; }
+    if (edge) { edgeUV = [(x + 0.5) / N, 1 - (y + 0.5) / N]; break; }
+  }
+  if (!edgeUV) edgeUV = [bu, bv];
+  // GPU용 사본: 보이는 픽셀(α ≥ 128)은 원본 그대로, 투명 픽셀(α < 128)의 '숨은 RGB'(webp 압축 잔여 회색 블록)만
+  // 아크릴 흰색으로 채운다 → 불투명 스탠드에서 밉맵이 회색 얼룩을 흰 다이컷 테두리로 번지게 하지 않는다(해상도 384² 동일)
+  const outD = g.createImageData(N, N), o = outD.data;
+  for (let i = 0; i < N * N; i++) {
+    const q = i * 4;
+    if (op[i]) { o[q] = d[q]; o[q + 1] = d[q + 1]; o[q + 2] = d[q + 2]; } else { o[q] = 246; o[q + 1] = 250; o[q + 2] = 253; }
+    o[q + 3] = 255;
+  }
+  g.putImageData(outD, 0, 0);
+  return { outer, holes, botEdge: maxY + 1, topRow: minY, edgeUV, eps, rawHoles: holesRaw.length, canvas: cv };
+}
+
+/* ── 압출(베벨) 지오메트리 + UV/정점색(앞 정방향·뒤 좌우 반전·옆면 흰 텍셀 + 베이크 하이라이트) ── */
+const HERO = {}, heroWait = {}, heroMatCache = {};
+const HERO_EMPTY_GEO = new THREE.BufferGeometry();
+HERO_EMPTY_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+const HERO_L = new THREE.Vector3(0.35, 0.79, 0.49).normalize();
+const HERO_H = HERO_L.clone().add(new THREE.Vector3(0, 0, 1)).normalize();
+function makeHeroGeo(key, W, yaw, info) {
+  const s = W / 384, Zc = HERO_EXT.depth / 2 + HERO_EXT.bevel;   // 캡 평면 |z| = 0.023
+  let shape, botEdge, pts = 0, holes = 0, minX, maxX, contentH, edgeUV, fallback = false;
+  if (info) {
+    botEdge = info.botEdge;
+    const toV = p => new THREE.Vector2((p[0] - 192) * s, (botEdge - p[1]) * s);
+    shape = new THREE.Shape(info.outer.map(toV));
+    for (const hh of info.holes) shape.holes.push(new THREE.Path(hh.map(toV)));
+    pts = info.outer.length + info.holes.reduce((a, h) => a + h.length, 0); holes = info.holes.length;
+    minX = Infinity; maxX = -Infinity; for (const p of info.outer) { const x = (p[0] - 192) * s; if (x < minX) minX = x; if (x > maxX) maxX = x; }
+    contentH = (botEdge - info.topRow) * s; edgeUV = info.edgeUV;
+  } else {
+    fallback = true;
+    const side = 0.92 * W; botEdge = 192 + 0.46 * 384;
+    shape = roundedRectShape(-side / 2, 0, side, side, 0.10);
+    minX = -side / 2; maxX = side / 2; contentH = side; edgeUV = [0.5, 0.02]; pts = shape.getPoints(1).length;
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: HERO_EXT.depth, steps: 1, bevelEnabled: true, bevelThickness: HERO_EXT.bevel, bevelSize: HERO_EXT.bevel, bevelSegments: 2, curveSegments: 1 });
+  geo.translate(0, 0, -HERO_EXT.depth / 2);
+  const pos = geo.attributes.position, nor = geo.attributes.normal, n = pos.count;
+  const uv = new Float32Array(n * 2), col = new Float32Array(n * 3);
+  const v0 = 1 - botEdge / 384, cyw = Math.cos(yaw), syw = Math.sin(yaw);
+  let capF = 0, capB = 0, sideV = 0, kMin = 9, kMax = -9;
+  for (let i = 0; i < n; i += 3) {
+    // 캡 판정: normal.z > +0.85(앞) / < −0.85(뒤) 이면서 세 점 모두 캡 평면(|z| = 0.023) 위 —
+    // 첫 베벨 띠(normal.z ≈ ±0.92)가 캡 UV를 받아 실루엣 밖 투명 텍셀을 찍지 않게 한다
+    let cap = 0; const nz0 = nor.getZ(i);
+    if (Math.abs(nz0) > 0.85) {
+      let on = true; for (let k = 0; k < 3; k++) if (Math.abs(Math.abs(pos.getZ(i + k)) - Zc) > 1e-4) on = false;
+      if (on) cap = nz0 > 0 ? 1 : -1;
+    }
+    for (let k = 0; k < 3; k++) {
+      const j = i + k, x = pos.getX(j), y = pos.getY(j);
+      if (cap === 1) { uv[j * 2] = x / W + 0.5; uv[j * 2 + 1] = v0 + y / W; col[j * 3] = col[j * 3 + 1] = col[j * 3 + 2] = 1; capF++; }
+      else if (cap === -1) { uv[j * 2] = 0.5 - x / W; uv[j * 2 + 1] = v0 + y / W; col[j * 3] = col[j * 3 + 1] = col[j * 3 + 2] = 1; capB++; }
+      else {
+        uv[j * 2] = edgeUV[0]; uv[j * 2 + 1] = edgeUV[1];
+        const nx = nor.getX(j), ny = nor.getY(j), nz = nor.getZ(j);
+        const wx = nx * cyw + nz * syw, wy = ny, wz = -nx * syw + nz * cyw;   // rotateY(normal, yaw) — 월드 기준
+        const dl = Math.max(0, wx * HERO_L.x + wy * HERO_L.y + wz * HERO_L.z);
+        const dh = Math.max(0, wx * HERO_H.x + wy * HERO_H.y + wz * HERO_H.z);
+        const kk = Math.min(1, Math.max(0.48, 0.55 + 0.55 * dl + 0.35 * Math.pow(dh, 8)));
+        col[j * 3] = col[j * 3 + 1] = col[j * 3 + 2] = kk; sideV++;
+        if (kk < kMin) kMin = kk; if (kk > kMax) kMax = kk;
+      }
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeBoundingBox(); geo.computeBoundingSphere();
+  geo.userData.hero = key;
+  return { geo, W, minX, maxX, contentW: maxX - minX, contentH, pts, holes, tris: n / 3, fallback, botEdge, edgeUV, eps: info ? info.eps : null, capF, capB, sideV, kMin, kMax };
+}
+function buildHero(key, tex) {
+  if (HERO[key]) return;
+  const [game, side, t] = key.split('_');
+  const W = HERO_W[game][t], yaw = pieceYaw(game, side);
+  let info = null;
+  try { info = traceSilhouette(tex.image, HERO_TRIS_CAP[game]); } catch (e) { info = null; }
+  let rec;
+  try { rec = makeHeroGeo(key, W, yaw, info); } catch (e) { rec = makeHeroGeo(key, W, yaw, null); }
+  rec.key = key; rec.game = game; rec.side = side; rec.t = t;
+  rec.tex = tex;
+  if (info && info.canvas && !rec.fallback) {
+    const ct = new THREE.CanvasTexture(info.canvas);
+    ct.encoding = THREE.sRGBEncoding; ct.anisotropy = tex.anisotropy; ct.minFilter = THREE.LinearMipmapLinearFilter; ct.magFilter = THREE.LinearFilter;
+    rec.tex = ct;
+  }
+  cachedGeo('hero_' + key, () => rec.geo);                 // 공유 1벌(clone·dispose 금지)
+  HERO[key] = rec;
+  if (rec.fallback) heroAssets.failed++; else heroAssets.built++;
+  const m = heroMatCache[key];
+  if (m) { m.map = rec.tex; if (rec.fallback) m.alphaTest = 0.5; m.needsUpdate = true; }
+  const w = heroWait[key] || []; heroWait[key] = [];
+  for (const fn of w) { try { fn(rec); } catch (e) {} }
+}
+function onHeroReady(key, fn) { if (HERO[key]) { fn(HERO[key]); return; } (heroWait[key] = heroWait[key] || []).push(fn); }
+function heroMat(key) {
+  let m = heroMatCache[key];
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ map: HERO[key] ? HERO[key].tex : null, vertexColors: true, toneMapped: false, side: THREE.FrontSide });
+    if (HERO[key] && HERO[key].fallback) m.alphaTest = 0.5;
+    heroMatCache[key] = m;
+  }
+  return m;
+}
+
+/* ── 체스 배지 아틀라스(1024² · 4×4 · 256px) — 칸 = (흑 ? 6 : 0) + p n b r q k, 칸 15 = 흰(받침 정점색용) ── */
+let badgeAtlasTex = null;
+function drawBadgeIcon(g, t) {
+  // 아이콘 좌표: 가운데(0,0) 기준 높이 ≈ 140px(−70~+70). 폰트·이모지 없이 경로로만 그린다
+  const P = new Path2D(), cut = [];
+  const rect = (x0, y0, x1, y1, r) => { r = r || 0; P.moveTo(x0 + r, y0); P.lineTo(x1 - r, y0); P.quadraticCurveTo(x1, y0, x1, y0 + r); P.lineTo(x1, y1 - r); P.quadraticCurveTo(x1, y1, x1 - r, y1); P.lineTo(x0 + r, y1); P.quadraticCurveTo(x0, y1, x0, y1 - r); P.lineTo(x0, y0 + r); P.quadraticCurveTo(x0, y0, x0 + r, y0); P.closePath(); };
+  const trap = (tw, ty, bw, by) => { P.moveTo(-tw, ty); P.lineTo(tw, ty); P.lineTo(bw, by); P.lineTo(-bw, by); P.closePath(); };
+  const circ = (x, y, r) => { P.moveTo(x + r, y); P.arc(x, y, r, 0, Math.PI * 2); P.closePath(); };
+  const base = () => rect(-46, 50, 46, 68, 6);
+  if (t === 'p') {                 // 병사: 원 머리 + 목깃 + 사다리꼴 몸통 + 받침
+    circ(0, -40, 23); rect(-25, -18, 25, -8, 4); trap(14, -8, 32, 50); base();
+  } else if (t === 'n') {          // 기사: 말머리 옆 실루엣(knightHeadShape 곡선 재사용) + 받침
+    const X = x => (x - 0.03) * 235, Y = y => 50 - y * 226;
+    const A = { moveTo: (x, y) => P.moveTo(X(x), Y(y)), lineTo: (x, y) => P.lineTo(X(x), Y(y)), quadraticCurveTo: (a, b, c, e) => P.quadraticCurveTo(X(a), Y(b), X(c), Y(e)) };
+    knightHeadShape(A); P.closePath(); base();
+    cut.push(p => { p.arc(X(0.12), Y(0.37), 7, 0, Math.PI * 2); });
+  } else if (t === 'b') {          // 마법사: 물방울 주교관 + 대각 홈 + 꼭지 구 + 목깃 + 받침
+    P.moveTo(0, -56); P.bezierCurveTo(24, -38, 40, -12, 31, 10); P.quadraticCurveTo(22, 30, 0, 31); P.quadraticCurveTo(-22, 30, -31, 10); P.bezierCurveTo(-40, -12, -24, -38, 0, -56); P.closePath();
+    circ(0, -63, 9); rect(-26, 30, 26, 39, 4); trap(15, 39, 30, 50); base();
+    cut.push(p => { p.moveTo(-6, -24); p.lineTo(24, 2); });
+  } else if (t === 'r') {          // 성탑: 성가퀴 3 + 윗단 + 성벽 + 받침
+    for (const x of [-40, -9, 22]) rect(x, -68, x + 18, -44, 2);
+    rect(-42, -46, 42, -28, 3); trap(30, -28, 34, 50); base();
+    cut.push(p => { p.moveTo(-9, 50); p.lineTo(-9, 26); p.arc(0, 26, 9, Math.PI, 0); p.lineTo(9, 50); });
+  } else if (t === 'q') {          // 여왕: 5뿔 왕관 + 뿔 끝 구 5 + 띠 + 몸통 + 받침
+    P.moveTo(-40, 26); P.lineTo(-46, -38); P.lineTo(-24, -6); P.lineTo(-23, -50); P.lineTo(-8, -8); P.lineTo(0, -58); P.lineTo(8, -8); P.lineTo(23, -50); P.lineTo(24, -6); P.lineTo(46, -38); P.lineTo(40, 26); P.closePath();
+    for (const [x, y] of [[-46, -40], [-23, -53], [0, -62], [23, -53], [46, -40]]) circ(x, y, 8);
+    rect(-42, 22, 42, 34, 4); trap(28, 34, 36, 50); base();
+  } else {                         // 왕: 십자 꼭지 + 돔 왕관 + 띠 + 몸통 + 받침
+    rect(-7, -72, 7, -30, 2); rect(-21, -62, 21, -49, 2);
+    P.moveTo(-38, 8); P.quadraticCurveTo(-44, -30, 0, -34); P.quadraticCurveTo(44, -30, 38, 8); P.closePath();
+    rect(-44, 6, 44, 24, 4); trap(28, 24, 36, 50); base();
+  }
+  g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = 'rgba(10,20,60,0.55)'; g.stroke(P);
+  g.fillStyle = '#FFF6DC'; g.fill(P);
+  return cut;
+}
+function badgeAtlas() {
+  if (badgeAtlasTex) return badgeAtlasTex;
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S * 4;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, S * 4, S * 4);
+  ['w', 'b'].forEach((side, si) => CH_T.forEach((t, ti) => {
+    const i = si * 6 + ti, x = (i % 4) * S, y = ((i / 4) | 0) * S, cx = S / 2, cy = S / 2;
+    g.save(); g.translate(x, y);
+    g.fillStyle = '#c8963a'; g.fillRect(0, 0, S, S);                    // 칸 바깥(밉맵 번짐 대비) 금색
+    const gold = g.createRadialGradient(cx - 40, cy - 46, 30, cx, cy, 128);
+    gold.addColorStop(0, '#f6d77a'); gold.addColorStop(0.78, '#c8963a'); gold.addColorStop(1, '#8a6526');
+    g.fillStyle = gold; g.beginPath(); g.arc(cx, cy, 128, 0, Math.PI * 2); g.fill();
+    const en = g.createRadialGradient(cx, cy - 42, 8, cx, cy + 10, 118);
+    if (side === 'w') { en.addColorStop(0, '#4a86ff'); en.addColorStop(1, '#1f4bb8'); } else { en.addColorStop(0, '#b074ff'); en.addColorStop(1, '#55279e'); }
+    g.fillStyle = en; g.beginPath(); g.arc(cx, cy, 112, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 2.5; g.strokeStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.arc(cx, cy, 104, 0, Math.PI * 2); g.stroke();
+    g.translate(cx, cy);
+    const cut = drawBadgeIcon(g, t);
+    if (cut.length) {                                                   // 배경(에나멜)색으로 파인 홈·눈·문
+      g.strokeStyle = side === 'w' ? '#2a5fd8' : '#6f3cc0'; g.fillStyle = g.strokeStyle; g.lineWidth = 8; g.lineCap = 'round';
+      for (const fn of cut) { const p = new Path2D(); fn(p); if (t === 'n') g.fill(p); else if (t === 'r') g.fill(p); else g.stroke(p); }
+    }
+    g.restore();
+  }));
+  const tex = new THREE.CanvasTexture(cv);
+  tex.encoding = THREE.sRGBEncoding; tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  badgeAtlasTex = tex; return tex;
+}
+
+/* ── 받침 병합: position/normal/color + uv(단색 칸 중심 · 'own' 원판 UV → 칸 내접원, flip = 180°) ── */
+function tileUV(tile, u, v) { const cc = tile % 4, cr = (tile / 4) | 0; return [(cc + u) / 4, 1 - (cr + 1) / 4 + v / 4]; }
+function mergeFigUV(parts) {
+  let total = 0; const bufs = [];
+  for (const p of parts) {
+    const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
+    g.applyMatrix4(p.m); bufs.push({ g, p }); total += g.attributes.position.count;
+  }
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), uv = new Float32Array(total * 2);
+  let v0 = 0;
+  for (const { g, p } of bufs) {
+    const n = g.attributes.position.count, su = g.attributes.uv, c = p.color, U = p.uv || { tile: 15 };
+    pos.set(g.attributes.position.array, v0 * 3); nor.set(g.attributes.normal.array, v0 * 3);
+    const mid = tileUV(U.tile, 0.5, 0.5);
+    for (let i = 0; i < n; i++) {
+      const q = (v0 + i) * 3, w = (v0 + i) * 2;
+      col[q] = c.r; col[q + 1] = c.g; col[q + 2] = c.b;
+      if (U.own && su) {
+        let u = su.getX(i), v = su.getY(i); if (U.flip) { u = 1 - u; v = 1 - v; }
+        const t = tileUV(U.tile, u, v); uv[w] = t[0]; uv[w + 1] = t[1];
+      } else { uv[w] = mid[0]; uv[w + 1] = mid[1]; }
+    }
+    v0 += n; g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeBoundingSphere(); geo.computeBoundingBox();
+  return geo;
+}
+const medalGeo = r => cachedGeo('medal_' + f2(r), () => { const g = new THREE.CircleGeometry(r, 24); g.rotateX(-Math.PI / 2); return g; });
+function addMedals(parts, r, cz, y, tile) {
+  const white = new THREE.Color(1, 1, 1);
+  parts.push({ geo: medalGeo(r), m: new THREE.Matrix4().makeTranslation(0, y, cz), color: white, uv: { tile, own: true } });               // 로컬 +Z: 정방향
+  parts.push({ geo: medalGeo(r), m: new THREE.Matrix4().makeTranslation(0, y, -cz), color: white, uv: { tile, own: true, flip: true } });  // 로컬 −Z: 180°
+}
+function chessBaseGeo(t, side) {
+  return cachedGeo('base_chess_' + side + '_' + t, () => {
+    if (!pieceMatChess.map) { pieceMatChess.map = badgeAtlas(); pieceMatChess.needsUpdate = true; }
+    const P = CH3[side], D = CH_DIM[t], rb = D.rb, top = CH_PED.topY, f = new Fig();
+    chBase(f, P, D.R, rb);
+    f.lathe(P.body, [[rb, 0.085], [rb + 0.030, 0.108], [0.185, 0.150], [0.170, 0.200], [0.205, 0.232], [0.275, 0.244], [0.290, 0.252], [0.290, 0.338], [0.001, 0.340]], 0, 0, 0);
+    f.put(ringGeo(0.290, 0.016, 5, 36), P.gold, 0, 0.336, 0, { rx: Math.PI / 2 });
+    f.put(ringGeo(0.190, 0.012, 4, 20), P.gold, 0, 0.150, 0, { rx: Math.PI / 2 });
+    f.put(ringGeo(D.R - 0.012, 0.022, 5, 28), TEAM_RING.chess[side], 0, 0.090, 0, { rx: Math.PI / 2 });
+    f.box(0x1A1410, CH_PED.slot.len, CH_PED.slot.h, CH_PED.slot.w, 0, top - 0.005 + SLOT_LIFT, 0);
+    const parts = f.p.map(p => ({ geo: p.geo, m: p.m, color: p.color, uv: { tile: 15 } }));
+    addMedals(parts, CH_PED.badge.r, CH_PED.badge.cz, CH_PED.badge.y, (side === 'b' ? 6 : 0) + CH_T.indexOf(t));
+    return mergeFigUV(parts);
+  });
+}
+function janggiBaseGeo(t, side) {
+  return cachedGeo('base_janggi_' + side + '_' + t, () => {
+    const C = JG3[side], J = JG_BASE, f = new Fig();
+    const parts = [{ geo: octPrismGeo(J.R, J.th, J.bevel), m: new THREE.Matrix4(), color: new THREE.Color(C.lac).convertSRGBToLinear(), uv: { tile: 14 } }];
+    f.put(ringGeo(0.388, 0.014, 3, 8), JG3.gold, 0, 0.212, 0, { rx: Math.PI / 2, ry: Math.PI / 8 });
+    f.put(ringGeo(0.394, 0.022, 5, 32), TEAM_RING.janggi[side], 0, 0.105, 0, { rx: Math.PI / 2 });
+    f.box(0x0D0806, J.slot.len, J.slot.h, J.slot.w, 0, J.topY - 0.005 + SLOT_LIFT, 0);
+    for (const p of f.p) parts.push({ geo: p.geo, m: p.m, color: p.color, uv: { tile: 15 } });
+    addMedals(parts, J.medal.r, J.medal.cz, J.medal.y, (side === 'c' ? 0 : 7) + JT_ORDER.indexOf(t));
+    return mergeFigUV(parts);
+  });
+}
+function baseGeo(game, t, side) { return game === 'chess' ? chessBaseGeo(t, side) : janggiBaseGeo(t, side); }
+
+/* pieceGeo = 받침(lit) 지오메트리. v3-0 chessGeo/janggiGeo는 롤백 대비로 남겨 둔다 */
+function pieceGeo(game, t, side) { return baseGeo(game, t, side); }
+/* 전체 높이 = max(받침 max.y, 받침 윗면 − 0.006 + 실루엣 높이). 스탠드 빌드 전에는 0.8·W 추정 */
+function pieceHeight(game, t, side) {
+  const g = baseGeo(game, t, side); if (!g.boundingBox) g.computeBoundingBox();
+  const H = HERO[pieceKey(game, t, side)], ch = H ? H.contentH : 0.80 * HERO_W[game][t];
+  return Math.max(g.boundingBox.max.y, baseTopYOf(game) - HERO_EXT.sink + ch);
+}
 const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
 function proxyGeo(game, t, side) {
   const cell = BOARD_CELL[game], h = pieceHeight(game, t, side);
@@ -1616,32 +1984,70 @@ function proxyGeo(game, t, side) {
 }
 const BOARD_CELL = { chess: 1.0, janggi: 0.9 };
 
-/* makePieceObj — 반환 계약 유지(Group, userData{isPiece,t,side,key,faction,face}) */
+/* makePieceObj — 반환 계약 유지(Group, userData{isPiece,t,side,key,faction,face,body,...}) + base·hero */
 function makePieceObj(game, t, side) {
   const key = pieceKey(game, t, side);
   const grp = new THREE.Group();
   grp.name = 'piece:' + key;
-  const mesh = new THREE.Mesh(pieceGeo(game, t, side), game === 'chess' ? pieceMatChess : janggiMat());
-  mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'body';
-  grp.add(mesh);
+  const base = new THREE.Mesh(baseGeo(game, t, side), game === 'chess' ? pieceMatChess : janggiMat());
+  base.castShadow = true; base.receiveShadow = true; base.name = 'base';
+  grp.add(base);
+  const H = HERO[key];
+  const hero = new THREE.Mesh(H ? H.geo : HERO_EMPTY_GEO, heroMat(key));
+  hero.name = 'hero'; hero.castShadow = true; hero.receiveShadow = false;
+  hero.position.y = baseTopYOf(game) - HERO_EXT.sink;
+  hero.visible = !!H;
+  grp.add(hero);
   const h = pieceHeight(game, t, side);
   const proxy = new THREE.Mesh(proxyGeo(game, t, side), proxyMat);
   proxy.position.y = (h + 0.18) / 2; proxy.userData.proxy = true; proxy.castShadow = false; proxy.receiveShadow = false;
   grp.add(proxy);
   const yaw = pieceYaw(game, side);
   grp.rotation.y = yaw;
-  grp.userData = { isPiece: true, t, side, key, faction: game + '_' + side, face: mesh, body: mesh, proxy, yaw, h, game };
+  grp.userData = { isPiece: true, t, side, key, faction: game + '_' + side, face: hero, body: base, base, hero, proxy, yaw, h, game };
+  if (!H && WEBGL_OK) onHeroReady(key, (rec) => {
+    hero.geometry = rec.geo; hero.visible = true;
+    const nh = pieceHeight(game, t, side);
+    grp.userData.h = nh; proxy.geometry = proxyGeo(game, t, side); proxy.position.y = (nh + 0.18) / 2;
+  });
   return grp;
+}
+function heroInfoList() {
+  const out = [];
+  for (const key of PIECE_KEYS) {
+    const [game, side, t] = key.split('_'), H = HERO[key], top = baseTopYOf(game);
+    const b = baseGeo(game, t, side), baseTris = b.attributes.position.count / 3;
+    const isC = game === 'chess';
+    const emblem = isC ? { kind: 'badge', tile: (side === 'b' ? 6 : 0) + CH_T.indexOf(t), r: CH_PED.badge.r, cz: CH_PED.badge.cz }
+                       : { kind: 'hanja', tile: (side === 'c' ? 0 : 7) + JT_ORDER.indexOf(t), r: JG_BASE.medal.r, cz: JG_BASE.medal.cz, text: JCH[side][t] };
+    out.push({
+      key, game, side, type: t, planeW: HERO_W[game][t],
+      contentW: H ? +H.contentW.toFixed(3) : null, contentH: H ? +H.contentH.toFixed(3) : null,
+      thickness: HERO_EXT.thickness, depth: HERO_EXT.depth, bevel: HERO_EXT.bevel,
+      pts: H ? H.pts : null, holes: H ? H.holes : null, tris: H ? H.tris : 0, baseTris,
+      baseTopY: top, standeeTopY: H ? +(top - HERO_EXT.sink + H.contentH).toFixed(3) : null, h: +pieceHeight(game, t, side).toFixed(3),
+      fallback: H ? H.fallback : null, built: !!H, lit: false, mirroredBack: true,
+      capColorWhite: H ? (H.capF > 0 && H.capB > 0) : false, sideK: H ? [+H.kMin.toFixed(3), +H.kMax.toFixed(3)] : null, eps: H ? H.eps : null,
+      geoType: H ? H.geo.type : null, texture: './assets/pieces/' + key + '.webp', emblem
+    });
+  }
+  return out;
 }
 function pieceGeoInfo() {
   const out = [];
-  for (const game of ['chess', 'janggi']) for (const side of (game === 'chess' ? ['w', 'b'] : ['c', 'h'])) for (const t of (game === 'chess' ? ['p', 'n', 'b', 'r', 'q', 'k'] : JT_ORDER)) {
-    const g = pieceGeo(game, t, side); g.computeBoundingBox(); const b = g.boundingBox;
+  for (const game of ['chess', 'janggi']) for (const side of (game === 'chess' ? ['w', 'b'] : ['c', 'h'])) for (const t of (game === 'chess' ? CH_T : JT_ORDER)) {
+    const g = baseGeo(game, t, side); g.computeBoundingBox(); const b = g.boundingBox;
     const pa = g.attributes.position.array; let rad = 0;
     for (let i = 0; i < pa.length; i += 3) rad = Math.max(rad, Math.hypot(pa[i], pa[i + 2]));
-    const tris = g.attributes.position.count / 3;
-    const ext = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z];
-    out.push({ game, side, type: t, tris, budget: TRIS_BUDGET[game][t], minY: +b.min.y.toFixed(3), maxY: +b.max.y.toFixed(3), height: +(b.max.y - b.min.y).toFixed(3), radius: +rad.toFixed(3), flat: Math.min(ext[0], ext[1], ext[2]) < 0.05, isPlane: g.type === 'PlaneGeometry' });
+    const H = HERO[pieceKey(game, t, side)], top = baseTopYOf(game);
+    const baseTris = g.attributes.position.count / 3, heroTris = H ? H.tris : 0, h = pieceHeight(game, t, side);
+    out.push({
+      game, side, type: t, tris: baseTris + heroTris, budget: TRIS_BUDGET[game][t], minY: +b.min.y.toFixed(3), maxY: +h.toFixed(3), height: +(h - b.min.y).toFixed(3),
+      radius: +rad.toFixed(3), flat: false, isPlane: !!(H && H.geo.type === 'PlaneGeometry'),
+      baseTopY: top, standeeTopY: H ? +(top - HERO_EXT.sink + H.contentH).toFixed(3) : null,
+      contentW: H ? +H.contentW.toFixed(3) : null, contentH: H ? +H.contentH.toFixed(3) : null, planeW: HERO_W[game][t], thickness: HERO_EXT.thickness,
+      pts: H ? H.pts : null, holes: H ? H.holes : null, baseTris, heroTris, fallback: H ? H.fallback : null
+    });
   }
   return out;
 }
@@ -3554,7 +3960,7 @@ function rebuildView() {
   for (const p of A.piecesFromState(G.st)) placePieceObj(game, p.t, p.side, p.r, p.c);
 }
 function setPieceFacing() {
-  // v3-0: 기물은 돌리지 않는다(정면 = 상대 진영). 180° 시점에서는 장기 한자 UV만 바꿔 글자가 바로 서게 한다.
+  // v3-0/v3-1: 기물은 돌리지 않는다(정면 = 상대 진영). v3-1은 앞·뒤 메달리온이 각각 바르게 그려져 있어 no-op.
   setJanggiGlyphFlip(view.flip);
 }
 function layoutFit() { fitCamera(); renderNow(); }
@@ -5052,7 +5458,7 @@ window.__shBoardBattleV2 = {
   },
   verifyLessons,
   // ── TASK 004 (v3-0) 새 훅 ──
-  appVersion: '3-0',
+  appVersion: '3-1',
   get viewMode() { return R2D.active ? '2d' : '3d'; },
   get camPreset() { return view.preset; },
   get motionMode() { return data.motion; },
@@ -5081,7 +5487,66 @@ window.__shBoardBattleV2 = {
         ch.traverse(o => { if (o.isMesh && !o.userData.proxy && o.geometry && o.geometry.type === 'PlaneGeometry') planes++; });
       }
       chessRoot.traverse(o => { if (o.isInstancedMesh) inst++; }); janggiRoot.traverse(o => { if (o.isInstancedMesh) inst++; });
-      return { pieces, planeMeshes: planes, instancedPedestals: inst };
+      // v3-1: 보이는 게임 기준 받침·영웅 메시 수
+      let baseMeshes = 0, heroMeshes = 0, visibleHeroMeshes = 0, extrudeHero = 0, fallbackHero = 0, heroAll = 0;
+      for (const root of [pieceRootChess, pieceRootJanggi]) for (const ch of root.children) {
+        if (!ch.userData || !ch.userData.isPiece) continue;
+        const u = ch.userData, vis = !!root.parent.visible;
+        if (u.hero) heroAll++;
+        if (!vis) continue;
+        if (u.base && u.base.isMesh) baseMeshes++;
+        if (u.hero && u.hero.isMesh) {
+          heroMeshes++; if (u.hero.visible) visibleHeroMeshes++;
+          const H = HERO[u.key];
+          if (u.hero.geometry && u.hero.geometry.type === 'ExtrudeGeometry' && H && !H.fallback) extrudeHero++;
+          if (H && H.fallback) fallbackHero++;
+        }
+      }
+      return { pieces, planeMeshes: planes, instancedPedestals: inst, baseMeshes, heroMeshes, visibleHeroMeshes, extrudeHero, fallbackHero, heroMeshesAll: heroAll };
+    },
+    heroInfo() { return heroInfoList(); },
+    overlap() {
+      // 현재 게임 보이는 기물 쌍: ① 영웅 실루엣 AABB(x: 실루엣 폭, z: ±0.023) ② 받침 원판(체스 CH_DIM.R+0.010 · 장기 0.416)
+      const B = CUR, game = B.game, gr = GRID[game], list = [], fp = [];
+      for (let r = 0; r < B.rows; r++) for (let c = 0; c < B.cols; c++) {
+        const g = gr[r][c]; if (!g || !g.userData || !g.userData.isPiece || g.visible === false) continue;
+        const u = g.userData, H = HERO[u.key], W = HERO_W[game][u.t];
+        let x0 = H ? H.minX : -0.4 * W, x1 = H ? H.maxX : 0.4 * W;
+        if (Math.abs(Math.cos(u.yaw)) > 0.5 && Math.cos(u.yaw) < 0) { const t0 = -x1; x1 = -x0; x0 = t0; }   // yaw π → 좌우 반전
+        const px = g.position.x, pz = g.position.z, T = HERO_EXT.thickness / 2;
+        fp.push({ key: u.key, r, c, px, pz, ax0: px + x0, ax1: px + x1, az0: pz - T, az1: pz + T, rd: game === 'chess' ? CH_DIM[u.t].R + 0.010 : 0.416 });
+      }
+      const boxBox = (a, b) => { const dx = Math.max(a.ax0 - b.ax1, b.ax0 - a.ax1), dz = Math.max(a.az0 - b.az1, b.az0 - a.az1); return (dx > 0 && dz > 0) ? Math.hypot(dx, dz) : Math.max(dx, dz); };
+      const boxDisc = (a, b) => { const qx = clamp(b.px, a.ax0, a.ax1), qz = clamp(b.pz, a.az0, a.az1); return Math.hypot(b.px - qx, b.pz - qz) - b.rd; };
+      let worst = Infinity, pairs = 0, checked = 0;
+      for (let i = 0; i < fp.length; i++) for (let j = i + 1; j < fp.length; j++) {
+        const a = fp[i], b = fp[j]; checked++;
+        const gap = Math.min(boxBox(a, b), boxDisc(a, b), boxDisc(b, a), Math.hypot(a.px - b.px, a.pz - b.pz) - a.rd - b.rd);
+        if (gap < worst) worst = gap;
+        if (gap < 0) { pairs++; list.push({ a: a.key + '@' + a.r + ',' + a.c, b: b.key + '@' + b.r + ',' + b.c, gap: +gap.toFixed(4) }); }
+      }
+      return { game, pieces: fp.length, checked, pairs, worstGap: fp.length > 1 ? +worst.toFixed(4) : null, list };
+    },
+    readability() {
+      // 기물마다 카메라 쪽 메달리온(앞·뒤 중 카메라에 가까운 것)의 화면 지름 px · 글자(아이콘) 높이 px
+      const B = CUR, game = B.game, gr = GRID[game], per = [];
+      const isC = game === 'chess', R = isC ? CH_PED.badge.r : JG_BASE.medal.r, CZ = isC ? CH_PED.badge.cz : JG_BASE.medal.cz, MY = isC ? CH_PED.badge.y : JG_BASE.medal.y, gk = isC ? 0.55 : 0.60;
+      const v = new THREE.Vector3();
+      for (let r = 0; r < B.rows; r++) for (let c = 0; c < B.cols; c++) {
+        const g = gr[r][c]; if (!g || !g.userData || !g.userData.isPiece) continue;
+        g.updateMatrixWorld(true);
+        let best = null, bd = Infinity;
+        for (const sz of [1, -1]) { v.set(0, MY, sz * CZ).applyMatrix4(g.matrixWorld); const d = v.distanceTo(cam.position); if (d < bd) { bd = d; best = v.clone(); } }
+        const a = worldToScreen(best.x - R, best.y, best.z), b = worldToScreen(best.x + R, best.y, best.z);
+        const px = Math.hypot(b.x - a.x, b.y - a.y);
+        per.push({ key: g.userData.key, r, c, px: +px.toFixed(2), glyphPx: +(px * gk).toFixed(2) });
+      }
+      const mm = k => per.length ? { minPx: +Math.min(...per.map(p => p[k])).toFixed(2), maxPx: +Math.max(...per.map(p => p[k])).toFixed(2) } : { minPx: null, maxPx: null };
+      return { game, vw: window.innerWidth, vh: window.innerHeight, preset: view.preset, flip: view.flip, medal: mm('px'), glyph: mm('glyphPx'), perPiece: per };
+    },
+    atlas() {
+      const bt = badgeAtlasTex && badgeAtlasTex.image, jt = jgAtlasTex && jgAtlasTex.image;
+      return { badge: { w: bt ? bt.width : null, h: bt ? bt.height : null, tile: 256, cols: 4, rows: 4, used: 12 }, hanja: { w: jt ? jt.width : null, h: jt ? jt.height : null, tile: 256, cols: 4, rows: 4, used: 16 } };
     }
   },
   pickAt(x, y) { return screenToCell(x, y); },
@@ -5105,7 +5570,11 @@ window.__shBoardBattleV2 = {
   },
   get view() { return { az: view.az, pol: view.pol, rad: view.rad, flip: view.flip, target: { x: view.target.x, y: view.target.y, z: view.target.z }, preset: view.preset }; },
   get fit() { return fitStats; },
-  get assets() { return { total: pieceAssets.total, loaded: pieceAssets.loaded, failed: pieceAssets.failed, ready: piecesReady(), textures: Object.keys(pieceTexCache).length }; },
+  get assets() {
+    const tot = pieceAssets.total, hb = heroAssets.built, hf = heroAssets.failed, hs = heroAssets.skipped;
+    return { total: tot, loaded: pieceAssets.loaded, failed: pieceAssets.failed, heroBuilt: hb, heroFailed: hf, heroSkipped: hs, textures: Object.keys(pieceTexCache).length,
+      ready: piecesReady() && (hb + hf + hs >= tot) };
+  },
   preloadPieces() { preloadPieceAssets(); return piecesReady(); },
   setCam(az, pol, rad, tx, ty, tz) { view.az = az; view.pol = pol; view.rad = rad; if (tx != null) view.target.set(tx, ty == null ? 0.2 : ty, tz == null ? 0 : tz); applyCam(); renderNow(); return { az: view.az, pol: view.pol, rad: view.rad }; },
   focusCell(r, c, dist) { const B = CUR; view.az = 0.5; view.pol = 1.05; view.rad = dist || 4.2; view.target.set(B.xOf(c), 0.75, B.zOf(r)); applyCam(); renderNow(); return { x: B.xOf(c), z: B.zOf(r) }; },
@@ -5123,7 +5592,7 @@ window.__shBoardBattleV2 = {
     return out;
   },
   geoInfo() {
-    const out = pieceGeoInfo().map(i => ({ key: 'piece3d:' + i.game + '_' + i.side + '_' + i.type, tris: i.tris, height: i.height, radius: i.radius }));
+    const out = pieceGeoInfo().map(i => ({ key: 'piece3d:' + i.game + '_' + i.side + '_' + i.type, tris: i.tris, height: i.height, radius: i.radius, baseTris: i.baseTris, heroTris: i.heroTris, pts: i.pts, holes: i.holes, fallback: i.fallback }));
     for (const k in pedestalGeoCache) {
       const g = pedestalGeoCache[k]; g.computeBoundingBox(); const b = g.boundingBox;
       out.push({ key: 'pedestal:' + k, min: [+b.min.x.toFixed(2), +b.min.y.toFixed(2), +b.min.z.toFixed(2)], max: [+b.max.x.toFixed(2), +b.max.y.toFixed(2), +b.max.z.toFixed(2)], tris: g.attributes.position.count / 3 });
@@ -5134,6 +5603,7 @@ window.__shBoardBattleV2 = {
 };
 
 /* ───────── 시작 ───────── */
+document.body.dataset.appVer = '3-1';
 let pendingReload = false;
 // 보기 모드: WebGL이 없으면 2D 강제(저장값은 덮어쓰지 않음), 있으면 저장된 viewMode
 R2D.active = !WEBGL_OK || data.viewMode === '2d';
