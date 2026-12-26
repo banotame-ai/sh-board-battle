@@ -42,6 +42,8 @@ param(
     [double]$TimeoutMinutes = 60,
     [string]$Owner = 'banotame-ai',
     [string]$Model = 'opus',
+    [string]$Repos = '',
+    [string]$WorkerName = '',
     [switch]$Once
 )
 
@@ -49,7 +51,8 @@ $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 try { $OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
-$script:LogPath = Join-Path $Root 'worker.log'
+$script:WorkerSuffix = if ([string]::IsNullOrWhiteSpace($WorkerName)) { '' } else { '-' + ($WorkerName.Trim() -replace '[^A-Za-z0-9_-]', '_') }
+$script:LogPath = Join-Path $Root ("worker$($script:WorkerSuffix).log")
 $script:LogsDir = Join-Path $Root 'logs'
 $script:Prompt = 'CLAUDE.md와 TASK.md를 읽고 요구사항을 끝까지 구현·검증한 뒤 변경사항을 커밋해 주세요.'
 $script:AllowedTools = 'Bash,Read,Edit,Write,Glob,Grep'
@@ -519,7 +522,12 @@ function Get-RepoDirectories {
     $list = @()
     if (Test-Path -LiteralPath $Root) {
         $dirs = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue)
+        $allow = @()
+        if (-not [string]::IsNullOrWhiteSpace($Repos)) {
+            $allow = @($Repos -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
         foreach ($d in $dirs) {
+            if ($allow.Count -gt 0 -and ($allow -notcontains $d.Name)) { continue }
             if (Test-Path -LiteralPath (Join-Path $d.FullName '.git')) { $list += $d }
         }
     }
@@ -534,7 +542,7 @@ function Start-Worker {
     $mutex = $null
     $ownsMutex = $false
     try {
-        $mutex = New-Object System.Threading.Mutex($false, 'Local\pickle-junior-watcher')
+        $mutex = New-Object System.Threading.Mutex($false, "Local\pickle-junior-watcher$($script:WorkerSuffix)")
         try { $ownsMutex = $mutex.WaitOne(0) }
         catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
     } catch {
@@ -548,7 +556,8 @@ function Start-Worker {
 
     $modelLabel = 'CLI 기본값'
     if (-not [string]::IsNullOrWhiteSpace($Model)) { $modelLabel = $Model.Trim() }
-    Write-Log "자동워커 시작 - 감시 폴더: $Root / 간격: ${IntervalSeconds}초 / 1회 제한 시간: ${TimeoutMinutes}분 / 모델: $modelLabel / PID: $PID" 'OK'
+    $scopeLabel = if ([string]::IsNullOrWhiteSpace($Repos)) { '전체' } else { $Repos }
+    Write-Log "자동워커 시작$($script:WorkerSuffix) - 감시 폴더: $Root / 대상: $scopeLabel / 간격: ${IntervalSeconds}초 / 1회 제한 시간: ${TimeoutMinutes}분 / 모델: $modelLabel / PID: $PID" 'OK'
     Write-Log '안전장치: main 브랜치에는 절대 push하지 않습니다. 작업 결과는 claude/task-<해시> 브랜치로만 올라갑니다.'
 
     try {
